@@ -33,6 +33,7 @@ from ..fonts import get_font_manager, list_available_fonts
 from ..importers import load_uploaded_bytes_as_markdown
 from ..parser import BITMAP_EXTS, parse_markdown_to_blocks, split_markdown_by_h2
 from ..renderer import plan_pages, render_blocks_to_pages, render_page_plan
+from ..style_learner import learn_handwriting_from_notes
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 SAMPLE_MD_PATH = os.path.join(PROJECT_ROOT, "examples", "inputs", "sample_markdown.md")
@@ -42,6 +43,32 @@ os.makedirs(UPLOAD_SESSION_DIR, exist_ok=True)
 
 
 STYLE_PRESETS: List[Dict[str, Any]] = [
+    {
+        "id": "my_slender_note",
+        "name": "瘦长硬笔笔记风",
+        "desc": "针对你的 10 页手写扫描笔记建模：瘦长劲挺、0.4mm 细黑笔、横画微右上挑、紧凑高对比扫描件",
+        "config": {
+            "paper_type": "blank",
+            "postprocess": "camscanner",
+            "font": "longcang",
+            "ink_color": "black",
+            "ink_density": 1.02,
+            "stroke_boldness": 0.88,
+            "aspect_x": 0.78,
+            "word_spacing": -2.4,
+            "font_size": 39.0,
+            "line_spacing": 56.0,
+            "slant_bias": 2.0,
+            "stroke_uptilt": 3.6,
+            "elastic_warp": 0.78,
+            "size_jitter": 1.30,
+            "angle_jitter": 1.15,
+            "line_wave": 1.30,
+            "ink_variation": 1.15,
+            "chaos": 1.15,
+            "snap_to_lines": True,
+        },
+    },
     {
         "id": "clean_scan",
         "name": "纯白清晰扫描",
@@ -53,8 +80,11 @@ STYLE_PRESETS: List[Dict[str, Any]] = [
             "ink_color": "black",
             "ink_density": 1.0,
             "stroke_boldness": 1.0,
+            "aspect_x": 0.94,
+            "word_spacing": -0.6,
             "elastic_warp": 0.55,
             "slant_bias": 0.0,
+            "stroke_uptilt": 0.0,
             "font_size": 40.5,
             "line_spacing": 58.0,
             "chaos": 1.0,
@@ -271,6 +301,27 @@ def create_app() -> FastAPI:
         res["custom_glyph_sets"] = list_custom_glyph_sets()
         return JSONResponse(res)
 
+    @application.post("/api/glyphs/learn-notes")
+    async def learn_from_handwritten_notes(
+        file: UploadFile = File(...),
+        pack_name: str = Form("我的笔记字迹"),
+        max_pages: int = Form(12),
+    ):
+        if not file.filename:
+            raise HTTPException(status_code=400, detail="请上传个人手写扫描 PDF 或手写笔记照片")
+        ext = os.path.splitext(file.filename)[1].lower()
+        if ext not in (".pdf",) + BITMAP_EXTS:
+            raise HTTPException(status_code=400, detail="仅支持上传 .pdf 扫描件或 .png/.jpg 手写照片")
+        content = await file.read()
+        try:
+            res = learn_handwriting_from_notes(
+                content, file.filename, pack_name=pack_name, max_pages=max(1, min(20, int(max_pages)))
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"个人字迹学习失败: {exc}") from exc
+        res["custom_glyph_sets"] = list_custom_glyph_sets()
+        return JSONResponse(res)
+
     @application.post("/api/preview")
     async def preview_page(req: PreviewRequest):
         t0 = time.perf_counter()
@@ -294,7 +345,8 @@ def create_app() -> FastAPI:
         page_idx = max(0, min(req.page_index, total_pages - 1))
 
         active_plan = plans[page_idx]
-        img = render_page_plan(active_plan, font_mgr, doc_cfg)
+        char_boxes: List[Dict[str, Any]] = []
+        img = render_page_plan(active_plan, font_mgr, doc_cfg, char_boxes_out=char_boxes)
         max_w = max(600, min(1654, int(req.preview_width)))
         if req.fast_preview:
             raw = images_to_jpeg_bytes(img, max_width=max_w, quality=88)
@@ -316,6 +368,7 @@ def create_app() -> FastAPI:
                 "page_width": PAGE_WIDTH,
                 "page_height": PAGE_HEIGHT,
                 "regions": [r.to_dict() for r in active_plan.regions],
+                "char_boxes": char_boxes,
                 "render_ms": elapsed_ms,
                 "image_data_url": f"data:{mime};base64,{b64}",
             }

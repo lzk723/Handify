@@ -35,8 +35,9 @@ from .importers import (
 )
 from .parser import Block, Token, parse_markdown_to_blocks, split_markdown_by_h2
 from .renderer import PagePlan, RegionBox, plan_pages, render_blocks_to_pages, render_page_plan
+from .style_learner import learn_handwriting_from_notes
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 
 __all__ = [
     "__version__",
@@ -52,6 +53,7 @@ __all__ = [
     "get_custom_glyph_bank",
     "ingest_filled_template",
     "list_custom_glyph_sets",
+    "learn_handwriting_from_notes",
     "FontManager",
     "get_font_manager",
     "list_available_fonts",

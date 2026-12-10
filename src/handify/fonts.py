@@ -68,28 +68,42 @@ def load_cmap_chars(ttf_path: str) -> set[int]:
 
 
 class FontManager:
-    """主字库 + 兜底字库管理器，按字符自动无感降级。"""
+    """主字库 + 二级手写兜底 + 三级全字符集兜底管理器，按字符自动无感降级。"""
 
     def __init__(self, primary_path: str, fallback_path: str):
         self.primary_path = os.path.abspath(primary_path)
         self.fallback_path = os.path.abspath(fallback_path)
+        # 若主字库不是 yozai 且 fallback 是 wenkai，则插入 yozai 作为二级手写兜底，减少缺字突兀感
+        yozai_p = os.path.abspath(FONT_PRESETS["yozai"])
+        self.mid_fallback_path = (
+            yozai_p
+            if (os.path.exists(yozai_p) and yozai_p != self.primary_path and yozai_p != self.fallback_path)
+            else ""
+        )
         self.primary_cmap = load_cmap_chars(self.primary_path)
+        self.mid_cmap = load_cmap_chars(self.mid_fallback_path) if self.mid_fallback_path else set()
         self.fallback_cmap = load_cmap_chars(self.fallback_path)
         self._cache: Dict[Tuple[str, int], ImageFont.FreeTypeFont] = {}
 
     def has_char(self, ch: str) -> bool:
         code = ord(ch)
-        return (code in self.primary_cmap) or (code in self.fallback_cmap)
+        return (code in self.primary_cmap) or (code in self.mid_cmap) or (code in self.fallback_cmap)
 
     def get_font(self, ch: str, size: int) -> Tuple[ImageFont.FreeTypeFont, bool]:
         code = ord(ch)
         if code in self.primary_cmap:
             path = self.primary_path
             is_primary = True
+            scale_f = 0.94
+        elif self.mid_fallback_path and code in self.mid_cmap:
+            path = self.mid_fallback_path
+            is_primary = False
+            scale_f = 0.88
         else:
             path = self.fallback_path
             is_primary = False
-        eff_size = max(12, int(round(size * (0.94 if is_primary else 0.90))))
+            scale_f = 0.88
+        eff_size = max(12, int(round(size * scale_f)))
         key = (path, eff_size)
         if key not in self._cache:
             self._cache[key] = ImageFont.truetype(path, eff_size)

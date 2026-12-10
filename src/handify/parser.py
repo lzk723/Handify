@@ -30,9 +30,10 @@ class Token:
     cases_rows: Optional[List[Tuple[List["Token"], List["Token"]]]] = None
     matrix_bracket: str = ""  # 'b' | 'p' | 'v' | 'B' | 'n'
     matrix_rows: Optional[List[List[List["Token"]]]] = None
-    # 局部文字样式扩展字段（颜色 / 下划线）
+    # 局部文字样式扩展字段（颜色 / 下划线 / 手绘方框圈出）
     color: str = ""      # 空表示继承当前墨色；否则预设名或 #RRGGBB
     underline: str = ""  # '' | 'single' | 'red' | 'wave'
+    box: str = ""        # '' | 'red_box' | 'black_box' | 'blue_box'
 
 
 @dataclass
@@ -119,11 +120,11 @@ def _read_braced_from(text: str, idx: int) -> Tuple[str, int]:
     return text[start:], n
 
 
-def _match_inline_style_tag(line: str, i: int) -> Optional[Tuple[str, str, float, str, int]]:
+def _match_inline_style_tag(line: str, i: int) -> Optional[Tuple[str, str, str, float, str, int]]:
     """
-    匹配行内样式标记，返回 (color, underline, scale_mult, inner_text, next_idx)。
+    匹配行内样式标记，返回 (color, underline, box, scale_mult, inner_text, next_idx)。
     支持：[red]...[/red], [blue]...[/blue], [color=#hex]...[/color],
-          [u]...[/u], [ru]...[/ru], [wave]...[/wave], [size=1.2]...[/size]
+          [u]...[/u], [ru]...[/ru], [wave]...[/wave], [box]...[/box], [rbox]...[/rbox], [size=1.2]...[/size]
     """
     if line[i] != "[":
         return None
@@ -135,7 +136,7 @@ def _match_inline_style_tag(line: str, i: int) -> Optional[Tuple[str, str, float
             close_tag = f"[/{cname}]"
             end_idx = line.find(close_tag, i + len(open_tag))
             if end_idx != -1:
-                return cname, "", 1.0, line[i + len(open_tag) : end_idx], end_idx + len(close_tag)
+                return cname, "", "", 1.0, line[i + len(open_tag) : end_idx], end_idx + len(close_tag)
 
     # 2. 自定义颜色 [color=#RRGGBB]...[/color]
     m_col = re.match(r"\[color=([#a-zA-Z0-9_]+)\]", line[i:])
@@ -144,7 +145,7 @@ def _match_inline_style_tag(line: str, i: int) -> Optional[Tuple[str, str, float
         start_inner = i + m_col.end()
         end_idx = line.find(close_tag, start_inner)
         if end_idx != -1:
-            return m_col.group(1), "", 1.0, line[start_inner:end_idx], end_idx + len(close_tag)
+            return m_col.group(1), "", "", 1.0, line[start_inner:end_idx], end_idx + len(close_tag)
 
     # 3. 下划线 / 重点红线 / 波浪线
     for tag_name, ul_kind in (("u", "single"), ("ru", "red"), ("wave", "wave")):
@@ -153,9 +154,18 @@ def _match_inline_style_tag(line: str, i: int) -> Optional[Tuple[str, str, float
             close_tag = f"[/{tag_name}]"
             end_idx = line.find(close_tag, i + len(open_tag))
             if end_idx != -1:
-                return "", ul_kind, 1.0, line[i + len(open_tag) : end_idx], end_idx + len(close_tag)
+                return "", ul_kind, "", 1.0, line[i + len(open_tag) : end_idx], end_idx + len(close_tag)
 
-    # 4. 局部字号 [size=1.2]...[/size]
+    # 4. 手绘方框圈出重点 [rbox]...[/rbox] / [box]...[/box] / [bbox]...[/bbox]
+    for tag_name, box_kind in (("rbox", "red_box"), ("box", "black_box"), ("bbox", "blue_box")):
+        open_tag = f"[{tag_name}]"
+        if line.startswith(open_tag, i):
+            close_tag = f"[/{tag_name}]"
+            end_idx = line.find(close_tag, i + len(open_tag))
+            if end_idx != -1:
+                return "", "", box_kind, 1.0, line[i + len(open_tag) : end_idx], end_idx + len(close_tag)
+
+    # 5. 局部字号 [size=1.2]...[/size]
     m_sz = re.match(r"\[size=([0-9.]+)\]", line[i:])
     if m_sz:
         close_tag = "[/size]"
@@ -166,29 +176,29 @@ def _match_inline_style_tag(line: str, i: int) -> Optional[Tuple[str, str, float
                 mult = max(0.65, min(1.8, float(m_sz.group(1))))
             except ValueError:
                 mult = 1.0
-            return "", "", mult, line[start_inner:end_idx], end_idx + len(close_tag)
+            return "", "", "", mult, line[start_inner:end_idx], end_idx + len(close_tag)
 
     return None
 
 
 def parse_inline(
-    line: str, scale: float = 1.0, active_color: str = "", active_underline: str = ""
+    line: str, scale: float = 1.0, active_color: str = "", active_underline: str = "", active_box: str = ""
 ) -> List[Token]:
-    """解析行内结构化排版标记与局部颜色/下划线样式。"""
+    """解析行内结构化排版标记与局部颜色/下划线/手绘方框样式。"""
     tokens: List[Token] = []
     i, n = 0, len(line)
 
     while i < n:
-        # 局部样式标签（展开为扁平带样式子 Token，确保折行器 wrap_tokens 可自然跨行折断！）
         if line[i] == "[":
             matched = _match_inline_style_tag(line, i)
             if matched is not None:
-                c_tag, ul_tag, sc_mult, inner_s, nxt = matched
+                c_tag, ul_tag, bx_tag, sc_mult, inner_s, nxt = matched
                 child_toks = parse_inline(
                     inner_s,
                     scale=scale * sc_mult,
                     active_color=c_tag or active_color,
                     active_underline=ul_tag or active_underline,
+                    active_box=bx_tag or active_box,
                 )
                 tokens.extend(child_toks)
                 i = nxt
@@ -203,14 +213,14 @@ def parse_inline(
                 right_s, nxt = _read_braced_from(line, nxt)
                 c_rows.append(
                     (
-                        parse_inline(left_s, scale * 0.90, active_color, active_underline),
-                        parse_inline(right_s, scale * 0.88, active_color, active_underline) if right_s else [],
+                        parse_inline(left_s, scale * 0.90, active_color, active_underline, active_box),
+                        parse_inline(right_s, scale * 0.88, active_color, active_underline, active_box) if right_s else [],
                     )
                 )
             tokens.append(
                 Token(
                     kind="cases", scale=scale, cases_rows=c_rows,
-                    color=active_color, underline=active_underline,
+                    color=active_color, underline=active_underline, box=active_box,
                 )
             )
             i = nxt
@@ -227,12 +237,12 @@ def parse_inline(
                 row_cells: List[List[Token]] = []
                 for _ in range(ncols):
                     cell_s, nxt = _read_braced_from(line, nxt)
-                    row_cells.append(parse_inline(cell_s, scale * 0.88, active_color, active_underline))
+                    row_cells.append(parse_inline(cell_s, scale * 0.88, active_color, active_underline, active_box))
                 m_rows.append(row_cells)
             tokens.append(
                 Token(
                     kind="matrix", scale=scale, matrix_bracket=btype or "b", matrix_rows=m_rows,
-                    color=active_color, underline=active_underline,
+                    color=active_color, underline=active_underline, box=active_box,
                 )
             )
             i = nxt
@@ -245,8 +255,8 @@ def parse_inline(
             tokens.append(
                 Token(
                     kind="delim", scale=scale, left_delim=ld, right_delim=rd,
-                    children=parse_inline(inner_s, scale, active_color, active_underline),
-                    color=active_color, underline=active_underline,
+                    children=parse_inline(inner_s, scale, active_color, active_underline, active_box),
+                    color=active_color, underline=active_underline, box=active_box,
                 )
             )
             i = nxt
@@ -259,9 +269,9 @@ def parse_inline(
             tokens.append(
                 Token(
                     kind="bigop", text=op_s, scale=scale,
-                    lower=parse_inline(low_s, scale * 0.62, active_color, "") if low_s else [],
-                    upper=parse_inline(up_s, scale * 0.62, active_color, "") if up_s else [],
-                    color=active_color, underline=active_underline,
+                    lower=parse_inline(low_s, scale * 0.62, active_color, "", "") if low_s else [],
+                    upper=parse_inline(up_s, scale * 0.62, active_color, "", "") if up_s else [],
+                    color=active_color, underline=active_underline, box=active_box,
                 )
             )
             i = nxt
@@ -273,9 +283,9 @@ def parse_inline(
             tokens.append(
                 Token(
                     kind="frac", scale=scale,
-                    num=parse_inline(num_s, scale * 0.78, active_color, ""),
-                    den=parse_inline(den_s, scale * 0.78, active_color, ""),
-                    color=active_color, underline=active_underline,
+                    num=parse_inline(num_s, scale * 0.78, active_color, "", ""),
+                    den=parse_inline(den_s, scale * 0.78, active_color, "", ""),
+                    color=active_color, underline=active_underline, box=active_box,
                 )
             )
             i = nxt
@@ -286,8 +296,8 @@ def parse_inline(
             tokens.append(
                 Token(
                     kind="sqrt", scale=scale,
-                    children=parse_inline(inner_s, scale * 0.96, active_color, ""),
-                    color=active_color, underline=active_underline,
+                    children=parse_inline(inner_s, scale * 0.96, active_color, "", ""),
+                    color=active_color, underline=active_underline, box=active_box,
                 )
             )
             i = nxt
@@ -301,8 +311,8 @@ def parse_inline(
                 tokens.append(
                     Token(
                         kind="accent", accent=acc_name, scale=scale,
-                        children=parse_inline(inner_s, scale, active_color, ""),
-                        color=active_color, underline=active_underline,
+                        children=parse_inline(inner_s, scale, active_color, "", ""),
+                        color=active_color, underline=active_underline, box=active_box,
                     )
                 )
                 i = nxt
@@ -316,8 +326,8 @@ def parse_inline(
             tokens.append(
                 Token(
                     kind="sub", scale=scale * 0.62,
-                    children=parse_inline(sub_s, scale * 0.62, active_color, ""),
-                    color=active_color, underline=active_underline,
+                    children=parse_inline(sub_s, scale * 0.62, active_color, "", ""),
+                    color=active_color, underline=active_underline, box=active_box,
                 )
             )
             i = nxt
@@ -328,8 +338,8 @@ def parse_inline(
             tokens.append(
                 Token(
                     kind="sup", scale=scale * 0.62,
-                    children=parse_inline(sup_s, scale * 0.62, active_color, ""),
-                    color=active_color, underline=active_underline,
+                    children=parse_inline(sup_s, scale * 0.62, active_color, "", ""),
+                    color=active_color, underline=active_underline, box=active_box,
                 )
             )
             i = nxt
@@ -343,6 +353,7 @@ def parse_inline(
                 scale=scale,
                 color=active_color,
                 underline=active_underline,
+                box=active_box,
             )
         )
         i += 1
@@ -355,7 +366,7 @@ def convert_math_slashes_to_frac(expr: str) -> str:
         return expr
     protected: List[str] = []
     unit_pat = re.compile(
-        r"(?:\[/?(?:h1|h2|eq|table|svg|red|blue|black|green|purple|crimson|blue_black|dark_blue|color|u|ru|wave|size)(?:=[^\]]+)?\]|"
+        r"(?:\[/?(?:h1|h2|eq|table|svg|red|blue|black|green|purple|crimson|blue_black|dark_blue|color|u|ru|wave|box|rbox|bbox|size)(?:=[^\]]+)?\]|"
         r"km/h|m/s\^\{?2\}?|m/s|r/min|kN/m|N/m|N/rad|kW/t|L/100\s*km|kg/L|kg/m\^\{?3\}?|"
         r"g/\(kW\s*·\s*h\)|N\s*·\s*s/m|N\s*·\s*m/t|s\^\{?2\}?/m\^\{?2\}?|N/\(°\)|rad/s|"
         r"g\s*CO_\{?2\}?/km|g\s*CO_\{?2\}?/mile|CO_\{?2\}?/km|CO_\{?2\}?/mile|"

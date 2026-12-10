@@ -157,6 +157,7 @@ def _render_custom_glyph_patch(
     aspect_x: float,
     angle_deg: float,
     shear_x: float,
+    shear_y: float,
     alpha_scale: float,
     chaos: float,
     elastic_warp: float,
@@ -165,7 +166,7 @@ def _render_custom_glyph_patch(
     """将个人高频真迹掩码渲染为与当前墨色、字号、微扰完全一致的 RGBA 图块。"""
     mw, mh = mask_img.size
     scale = max(0.12, (target_h * 0.86) / max(1, mh))
-    nw = max(4, int(round(mw * scale * aspect_x)))
+    nw = max(4, int(round(mw * scale)))
     nh = max(4, int(round(mh * scale)))
     resized = mask_img.resize((nw, nh), Image.Resampling.BICUBIC)
     m_arr = np.asarray(resized, dtype=np.float32)
@@ -181,14 +182,18 @@ def _render_custom_glyph_patch(
     patch = Image.fromarray(out, mode="RGBA")
 
     if elastic_warp > 0.02:
-        patch = _apply_elastic_micro_warp(patch, elastic_warp * 0.5, py_rng)
-    if abs(shear_x) > 1e-4:
+        patch = _apply_elastic_micro_warp(patch, elastic_warp * 0.45, py_rng)
+    if abs(shear_x) > 1e-4 or abs(shear_y) > 1e-4:
         w0, h0 = patch.size
-        shift = int(abs(shear_x) * h0) + 2
+        sx_pad = int(abs(shear_x) * h0) + 2
+        sy_pad = int(abs(shear_y) * w0) + 2
         patch = patch.transform(
-            (w0 + shift * 2, h0),
+            (w0 + sx_pad * 2, h0 + sy_pad * 2),
             Image.Transform.AFFINE,
-            (1.0, shear_x, -shift if shear_x >= 0 else -shift - shear_x * h0, 0.0, 1.0, 0.0),
+            (
+                1.0, shear_x, -sx_pad - (shear_x * (h0 * 0.5)),
+                shear_y, 1.0, -sy_pad - (shear_y * (w0 * 0.5)),
+            ),
             resample=Image.Resampling.BICUBIC,
         )
     if abs(angle_deg) > 0.05:
@@ -209,6 +214,7 @@ def render_glyph_patch(
     py_rng: random.Random,
     stroke_boldness: float = 1.0,
     elastic_warp: float = 0.0,
+    shear_y: float = 0.0,
 ) -> Tuple[Image.Image, Tuple[int, int, int, int], float]:
     bbox = font.getbbox(ch)
     if bbox is None:
@@ -228,7 +234,6 @@ def render_glyph_patch(
     a = int(np.clip(255 * alpha_scale, 155, 255))
     ox, oy = pad - bbox[0], pad - bbox[1]
 
-    # 按笔尖粗细模拟 0.38mm 针管笔 ↔ 0.5mm 标准中性笔 ↔ 0.7mm 粗签字笔
     if stroke_boldness < 0.88:
         fine_a = int(np.clip(a * (0.76 + 0.24 * stroke_boldness), 140, 255))
         d.text((ox, oy), ch, font=font, fill=(r, g, b, fine_a))
@@ -252,13 +257,17 @@ def render_glyph_patch(
         patch = patch.resize((new_w, gh), Image.Resampling.BICUBIC)
         adv *= eff_aspect
 
-    if abs(shear_x) > 1e-4:
+    if abs(shear_x) > 1e-4 or abs(shear_y) > 1e-4:
         w0, h0 = patch.size
-        shift = int(abs(shear_x) * h0) + 2
+        sx_pad = int(abs(shear_x) * h0) + 2
+        sy_pad = int(abs(shear_y) * w0) + 2
         patch = patch.transform(
-            (w0 + shift * 2, h0),
+            (w0 + sx_pad * 2, h0 + sy_pad * 2),
             Image.Transform.AFFINE,
-            (1.0, shear_x, -shift if shear_x >= 0 else -shift - shear_x * h0, 0.0, 1.0, 0.0),
+            (
+                1.0, shear_x, -sx_pad - (shear_x * (h0 * 0.5)),
+                shear_y, 1.0, -sy_pad - (shear_y * (w0 * 0.5)),
+            ),
             resample=Image.Resampling.BICUBIC,
         )
 
@@ -384,6 +393,28 @@ def draw_wavy_underline(
     draw.line(pts, fill=color_rgba, width=max(2, int(round(width))), joint="curve")
 
 
+def draw_hand_box(
+    draw: ImageDraw.ImageDraw,
+    x0: float,
+    y0: float,
+    x1: float,
+    y1: float,
+    color_rgba: Tuple[int, int, int, int],
+    width: float,
+    py_rng: random.Random,
+    chaos: float = 1.0,
+):
+    """绘制手写重点方框（带轻微手绘出头角与有机抖动，还原真实笔记圈重点习惯）。"""
+    pad_x, pad_y = 5.0, 5.0
+    lx, ty, rx, by = x0 - pad_x, y0 - pad_y, x1 + pad_x, y1 + pad_y
+    ov = 2.6
+    wb = 0.65 * max(0.4, chaos)
+    draw_wobbly_line(draw, (lx - ov, ty), (rx + ov, ty + py_rng.uniform(-1.0, 1.0)), color_rgba, width, py_rng, wobble=wb)
+    draw_wobbly_line(draw, (rx, ty - ov), (rx + py_rng.uniform(-1.0, 1.0), by + ov), color_rgba, width, py_rng, wobble=wb)
+    draw_wobbly_line(draw, (rx + ov, by), (lx - ov, by + py_rng.uniform(-1.0, 1.0)), color_rgba, width, py_rng, wobble=wb)
+    draw_wobbly_line(draw, (lx, by + ov), (lx + py_rng.uniform(-1.0, 1.0), ty - ov), color_rgba, width, py_rng, wobble=wb)
+
+
 def draw_hand_arrow(
     draw: ImageDraw.ImageDraw,
     tip: Tuple[float, float],
@@ -506,12 +537,17 @@ def draw_token_list(
     stroke_boldness: float = 1.0,
     elastic_warp: float = 0.55,
     slant_bias: float = 0.0,
+    stroke_uptilt: float = 0.0,
     size_jitter_mult: float = 1.0,
     angle_jitter_mult: float = 1.0,
     ink_variation: float = 1.0,
     typo_rate: float = 0.0,
     custom_bank: Optional[CustomGlyphBank] = None,
     override_underline: str = "",
+    block_id: int = -1,
+    seq_counter: Optional[List[int]] = None,
+    char_overrides: Optional[Dict[str, Dict[str, Any]]] = None,
+    char_boxes_out: Optional[List[Dict[str, Any]]] = None,
 ) -> float:
     W, H = ink_layer.size
     d_ink = ImageDraw.Draw(ink_layer, "RGBA")
@@ -519,6 +555,9 @@ def draw_token_list(
     base_alpha_scale = float(np.clip(0.98 * ink_density, 0.68, 1.0))
     base_stroke_alpha = int(np.clip(244 * ink_density, 180, 255))
     shear_base = -math.tan(math.radians(slant_bias)) * 0.65
+    # 正值 stroke_uptilt 对应横画向右上方轻挑（图像坐标系 Y 向下，故负 shear_y）
+    shear_y_base = -math.tan(math.radians(stroke_uptilt)) * 0.72
+    c_ov_map = char_overrides or {}
 
     def local_y(x_pos: float) -> float:
         prog = (x_pos - x_start) / max(1.0, usable_width)
@@ -541,7 +580,7 @@ def draw_token_list(
         a_var = base_alpha_scale * float(np.clip(py_rng.gauss(1.0, 0.045 * ink_variation), 0.78, 1.05))
         patch, bbox, adv = render_glyph_patch(
             ch_text, fnt, rgb, aspect_x, angle, shear, a_var, chaos, py_rng,
-            stroke_boldness=stroke_boldness, elastic_warp=elastic_warp,
+            stroke_boldness=stroke_boldness, elastic_warp=elastic_warp, shear_y=shear_y_base,
         )
         glyph_h = max(1, bbox[3] - bbox[1])
         pad_est = (patch.height - glyph_h) * 0.5
@@ -554,11 +593,15 @@ def draw_token_list(
                 ink_layer.alpha_composite(crop, (max(0, px), max(0, py)))
         return adv
 
-    # 跟踪连续下划线区间（支持手绘单线、红线、波浪线）
+    # 跟踪连续下划线与手绘方框区间（支持局部标注与自由描选单字级标注）
     ul_runs: List[Tuple[str, float, float, float, Tuple[int, int, int]]] = []
     active_ul_kind = ""
     active_ul_x0 = cur_x
     active_ul_rgb = ink_rgb
+
+    box_runs: List[Tuple[str, float, float, float, float]] = []
+    active_box_kind = ""
+    active_bx0, active_by0, active_bx1, active_by1 = 0.0, 0.0, 0.0, 0.0
 
     def flush_ul(end_x: float):
         nonlocal active_ul_kind
@@ -567,23 +610,65 @@ def draw_token_list(
             ul_runs.append((active_ul_kind, active_ul_x0, end_x, mid_y + 7.0, active_ul_rgb))
         active_ul_kind = ""
 
+    def flush_box():
+        nonlocal active_box_kind
+        if active_box_kind and active_bx1 > active_bx0 + 4.0:
+            box_runs.append((active_box_kind, active_bx0, active_by0, active_bx1, active_by1))
+        active_box_kind = ""
+
+    def update_box_run(box_kind: str, gx0: float, gy0: float, gx1: float, gy1: float):
+        nonlocal active_box_kind, active_bx0, active_by0, active_bx1, active_by1
+        if box_kind != active_box_kind:
+            flush_box()
+            if box_kind:
+                active_box_kind = box_kind
+                active_bx0, active_by0, active_bx1, active_by1 = gx0, gy0, gx1, gy1
+        elif box_kind:
+            active_bx0 = min(active_bx0, gx0)
+            active_by0 = min(active_by0, gy0)
+            active_bx1 = max(active_bx1, gx1)
+            active_by1 = max(active_by1, gy1)
+
     sub_kwargs = dict(
         ink_density=ink_density,
         chaos=chaos,
         stroke_boldness=stroke_boldness,
         elastic_warp=elastic_warp,
         slant_bias=slant_bias,
+        stroke_uptilt=stroke_uptilt,
         size_jitter_mult=size_jitter_mult,
         angle_jitter_mult=angle_jitter_mult,
         ink_variation=ink_variation,
         typo_rate=0.0,
         custom_bank=custom_bank,
+        block_id=block_id,
+        seq_counter=seq_counter,
+        char_overrides=char_overrides,
+        char_boxes_out=char_boxes_out,
     )
 
     for tok in tokens:
         tok_rgb = resolve_tok_rgb(tok)
-        tok_stroke_rgba = (tok_rgb[0], tok_rgb[1], tok_rgb[2], base_stroke_alpha)
         tok_ul = tok.underline or override_underline
+        tok_box = tok.box
+        tok_scale_mult = 1.0
+        char_key = ""
+
+        if tok.kind == "char" and block_id >= 0 and seq_counter is not None:
+            char_key = f"{block_id}:{seq_counter[0]}"
+            seq_counter[0] += 1
+            cov = c_ov_map.get(char_key)
+            if cov:
+                if cov.get("color"):
+                    tok_rgb = parse_hex_color(str(cov["color"]))
+                if cov.get("underline"):
+                    tok_ul = str(cov["underline"])
+                if cov.get("box"):
+                    tok_box = str(cov["box"])
+                if cov.get("scale"):
+                    tok_scale_mult = float(max(0.70, min(1.55, float(cov["scale"]))))
+
+        tok_stroke_rgba = (tok_rgb[0], tok_rgb[1], tok_rgb[2], base_stroke_alpha)
 
         if tok_ul != active_ul_kind or (tok_ul and tok_rgb != active_ul_rgb and tok_ul != "red"):
             flush_ul(cur_x)
@@ -591,6 +676,9 @@ def draw_token_list(
                 active_ul_kind = tok_ul
                 active_ul_x0 = cur_x
                 active_ul_rgb = INK_PRESETS["red"] if tok_ul == "red" else tok_rgb
+
+        if tok.kind != "char" and tok_box != active_box_kind:
+            flush_box()
 
         by = local_y(cur_x)
         if tok.kind == "space":
@@ -879,27 +967,28 @@ def draw_token_list(
             draw_wobbly_line(d_ink, (cur_x - 1, by - sloppy_sz * 0.08), (cur_x + adv_err + 1, by - sloppy_sz * 0.32), tok_stroke_rgba, 2.0, py_rng, wobble=0.5)
             cur_x += adv_err + 4.0
 
-        # 普通字符绘制（优先命中个人高频真迹掩码库）
+        # 普通字符绘制（优先命中个人高频真迹多变体掩码库）
         ch_scale = 0.86 if tok.text == "×" else (0.94 if tok.text in "−+=" else 1.0)
         size_jitter = float(np.clip(py_rng.gauss(1.0, 0.020 * chaos * size_jitter_mult), 0.88, 1.12))
-        eff_size = max(12, int(round(base_size * tok.scale * ch_scale * size_jitter)))
+        eff_size = max(12, int(round(base_size * tok.scale * tok_scale_mult * ch_scale * size_jitter)))
         angle = py_rng.gauss(-0.25 * chaos * angle_jitter_mult, 0.58 * chaos * angle_jitter_mult)
         shear = shear_base + py_rng.gauss(0.008 * chaos, 0.006 * chaos)
         char_alpha = base_alpha_scale * float(np.clip(py_rng.gauss(1.0, 0.048 * ink_variation), 0.76, 1.04))
 
-        custom_mask = custom_bank.get_mask(tok.text) if custom_bank else None
+        custom_mask = custom_bank.get_mask(tok.text, py_rng) if custom_bank else None
         if custom_mask is not None:
             patch, bbox, adv = _render_custom_glyph_patch(
-                custom_mask, eff_size, tok_rgb, aspect_x, angle, shear, char_alpha, chaos, elastic_warp, py_rng
+                custom_mask, eff_size, tok_rgb, aspect_x, angle, shear, shear_y_base, char_alpha, chaos, elastic_warp, py_rng
             )
         else:
             fnt, _ = font_mgr.get_font(tok.text, eff_size)
             patch, bbox, adv = render_glyph_patch(
                 tok.text, fnt, tok_rgb, aspect_x, angle, shear, char_alpha, chaos, py_rng,
-                stroke_boldness=stroke_boldness, elastic_warp=elastic_warp,
+                stroke_boldness=stroke_boldness, elastic_warp=elastic_warp, shear_y=shear_y_base,
             )
 
         glyph_h = max(1, bbox[3] - bbox[1])
+        glyph_w = max(8, int(round(adv)))
         y_off = 0.0
         if tok.text in "，。、":
             y_off = base_size * 0.03 * tok.scale
@@ -925,6 +1014,24 @@ def draw_token_list(
             if crop.width > 0 and crop.height > 0:
                 ink_layer.alpha_composite(crop, (max(0, px), max(0, py)))
 
+        # 精确单字紧凑包围盒（供画布自由描选与手绘重点方框使用）
+        gx0 = cur_x + extra_pad_left
+        gy0 = by - glyph_h + y_off - 2.0
+        gx1 = gx0 + glyph_w
+        gy1 = by + y_off + 4.0
+        if char_boxes_out is not None and char_key:
+            char_boxes_out.append(
+                {
+                    "k": char_key,
+                    "x": int(round(gx0)),
+                    "y": int(round(gy0)),
+                    "w": max(10, int(round(gx1 - gx0))),
+                    "h": max(14, int(round(gy1 - gy0))),
+                    "c": tok.text,
+                }
+            )
+        update_box_run(tok_box, gx0, gy0, gx1, gy1)
+
         if tok.text in "，。；：、）！？":
             cur_x += adv * 0.74 + py_rng.gauss(0, 0.55 * chaos)
         elif tok.text in "（":
@@ -937,6 +1044,7 @@ def draw_token_list(
             cur_x += adv + word_spacing + py_rng.gauss(0, 0.75 * chaos)
 
     flush_ul(cur_x)
+    flush_box()
 
     # 统一绘制本行手绘下划线 / 红线 / 波浪线
     for ul_kind, ux0, ux1, uy, urgb in ul_runs:
@@ -945,6 +1053,17 @@ def draw_token_list(
             draw_wavy_underline(d_ink, ux0, ux1, uy + 1.0, urgba, 2.3 * stroke_boldness, py_rng)
         else:
             draw_wobbly_line(d_ink, (ux0, uy), (ux1, uy + py_rng.uniform(-0.8, 0.8)), urgba, 2.4 * stroke_boldness, py_rng, wobble=0.55 * chaos)
+
+    # 统一绘制本行手绘重点方框（红框 / 黑框 / 蓝框）
+    box_color_map = {
+        "red_box": INK_PRESETS["red"],
+        "black_box": INK_PRESETS["black"],
+        "blue_box": INK_PRESETS["blue"],
+    }
+    for bkind, bx0, by0, bx1, by1 in box_runs:
+        brgb = box_color_map.get(bkind, INK_PRESETS["red"])
+        brgba = (brgb[0], brgb[1], brgb[2], int(np.clip(235 * ink_density, 175, 255)))
+        draw_hand_box(d_ink, bx0, by0, bx1, by1, brgba, 2.4 * stroke_boldness, py_rng, chaos=chaos)
 
     return cur_x
 
@@ -1478,9 +1597,12 @@ def plan_pages(
 
 
 def render_page_plan(
-    plan: PagePlan, font_mgr: FontManager, config: RenderConfig
+    plan: PagePlan,
+    font_mgr: FontManager,
+    config: RenderConfig,
+    char_boxes_out: Optional[List[Dict[str, Any]]] = None,
 ) -> Image.Image:
-    """将单个 PagePlan 确定性地光栅化为 A4 图像。"""
+    """将单个 PagePlan 确定性地光栅化为 A4 图像，并可选输出每个字符的精确像素热区。"""
     page_seed = config.seed + plan.page_index * 997
     py_rng = random.Random(page_seed)
     np_rng = np.random.default_rng(page_seed)
@@ -1492,17 +1614,27 @@ def render_page_plan(
     ink_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d_ink = ImageDraw.Draw(ink_layer, "RGBA")
 
+    block_seq: Dict[int, List[int]] = {}
+
+    def get_seq(bid: int) -> List[int]:
+        if bid not in block_seq:
+            block_seq[bid] = [0]
+        return block_seq[bid]
+
     common_style = dict(
         ink_density=config.ink_density,
         chaos=config.chaos,
         stroke_boldness=config.stroke_boldness,
         elastic_warp=config.elastic_warp,
         slant_bias=config.slant_bias,
+        stroke_uptilt=config.stroke_uptilt,
         size_jitter_mult=config.size_jitter,
         angle_jitter_mult=config.angle_jitter,
         ink_variation=config.ink_variation,
         typo_rate=config.typo_rate,
         custom_bank=custom_bank,
+        char_overrides=config.char_overrides,
+        char_boxes_out=char_boxes_out,
     )
 
     for op in plan.ops:
@@ -1525,6 +1657,8 @@ def render_page_plan(
                 char_y_sigma=op.char_y_sigma,
                 ink_rgb=eff_rgb,
                 override_underline=op.override_underline,
+                block_id=op.block_id,
+                seq_counter=get_seq(op.block_id),
                 **common_style,
             )
         elif isinstance(op, TableChunkOp):
@@ -1589,6 +1723,8 @@ def render_page_plan(
                             py_rng,
                             char_y_sigma=0.5 * config.chaos,
                             ink_rgb=eff_rgb,
+                            block_id=op.block_id,
+                            seq_counter=get_seq(op.block_id),
                             **tbl_style,
                         )
                         cy_cell += lh

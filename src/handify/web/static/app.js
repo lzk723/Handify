@@ -7,11 +7,15 @@
     config: {},
     sampleMarkdown: "",
     presets: [],
+    customGlyphSets: [],
     pageWidth: 1654,
     pageHeight: 2339,
     regions: [],
+    charBoxes: [],
     selectedIds: new Set(),
-    layoutMode: true,
+    selectedCharKeys: new Set(),
+    hoveredCharKey: "",
+    toolMode: "brush", // 'brush' (自由描选单字) | 'block' (整块排版框选拖拽)
     pageIndex: 0,
     totalPages: 1,
     docIndex: 0,
@@ -36,6 +40,7 @@
     docSelect: $("doc-select"),
     btnPrevPage: $("btn-prev-page"),
     btnNextPage: $("btn-next-page"),
+    btnBrushMode: $("btn-brush-mode"),
     btnLayoutMode: $("btn-layout-mode"),
     btnClearOverrides: $("btn-clear-overrides"),
     pageIndicator: $("page-indicator"),
@@ -43,11 +48,15 @@
     canvasStage: $("canvas-stage"),
     paperFrame: $("paper-frame"),
     previewImg: $("preview-img"),
+    brushCanvas: $("brush-canvas"),
     interactiveLayer: $("interactive-layer"),
     marqueeBox: $("marquee-box"),
     floatingBar: $("floating-bar"),
     fbTitle: $("fb-title"),
     fbScaleVal: $("fb-scale-val"),
+    charFloatingBar: $("char-floating-bar"),
+    cfbTitle: $("cfb-title"),
+    cfbCustomColor: $("cfb-custom-color"),
     renderOverlay: $("render-overlay"),
     cfgFont: $("cfg-font"),
     cfgCustomGlyph: $("cfg-custom_glyph_set"),
@@ -60,6 +69,8 @@
     cfgInkCustom: $("cfg-ink-custom"),
     inlineCustomColor: $("inline-custom-color"),
     glyphModal: $("glyph-modal"),
+    notesPackName: $("notes-pack-name"),
+    notesLearnMsg: $("notes-learn-msg"),
     glyphPackName: $("glyph-pack-name"),
     glyphPageNo: $("glyph-page-no"),
     glyphUploadMsg: $("glyph-upload-msg"),
@@ -71,6 +82,7 @@
     "ink_density",
     "elastic_warp",
     "slant_bias",
+    "stroke_uptilt",
     "chaos",
     "size_jitter",
     "angle_jitter",
@@ -113,10 +125,42 @@
     return state.config.block_overrides;
   }
 
+  function ensureCharOverrides() {
+    if (!state.config.char_overrides || typeof state.config.char_overrides !== "object") {
+      state.config.char_overrides = {};
+    }
+    return state.config.char_overrides;
+  }
+
   function refreshOverridesButton() {
-    const ov = ensureOverrides();
-    const hasAny = Object.keys(ov).length > 0;
-    el.btnClearOverrides.classList.toggle("hidden", !hasAny);
+    const hasBlk = Object.keys(ensureOverrides()).length > 0;
+    const hasChr = Object.keys(ensureCharOverrides()).length > 0;
+    el.btnClearOverrides.classList.toggle("hidden", !(hasBlk || hasChr));
+  }
+
+  function getCanvasScale() {
+    const rect = el.paperFrame.getBoundingClientRect();
+    return rect.width / state.pageWidth;
+  }
+
+  function setToolMode(mode) {
+    state.toolMode = mode;
+    el.btnBrushMode.classList.toggle("active", mode === "brush");
+    el.btnLayoutMode.classList.toggle("active", mode === "block");
+    el.brushCanvas.classList.toggle("disabled", mode !== "brush");
+    el.interactiveLayer.classList.toggle("disabled", mode !== "block");
+
+    if (mode !== "brush") {
+      state.selectedCharKeys.clear();
+      state.hoveredCharKey = "";
+      el.charFloatingBar.classList.add("hidden");
+    }
+    if (mode !== "block") {
+      state.selectedIds.clear();
+      el.floatingBar.classList.add("hidden");
+    }
+    renderRegionOverlays();
+    drawBrushOverlay();
   }
 
   function applyZoom() {
@@ -139,11 +183,12 @@
       btn.classList.toggle("active", isActive);
     });
     renderRegionOverlays();
+    drawBrushOverlay();
   }
 
   function formatSliderVal(key, val) {
     const num = Number(val);
-    if (key === "slant_bias") return `${num > 0 ? "+" : ""}${num.toFixed(1)}°`;
+    if (key === "slant_bias" || key === "stroke_uptilt") return `${num > 0 ? "+" : ""}${num.toFixed(1)}°`;
     if (key === "typo_rate") return `${(num * 100).toFixed(1)}%`;
     if (key === "line_spacing") return num.toFixed(0);
     if (key === "font_size" || key === "word_spacing") return num.toFixed(1);
@@ -203,16 +248,213 @@
   }
 
   // ============================================================
-  // 交互画布：热区框选、直接拖拽位移、拖拽角标缩放与悬浮微调条
+  // 工具 1：自由描选文字（鼠标划过哪几个字就精准选中哪几个字！）
   // ============================================================
 
-  function getCanvasScale() {
-    const rect = el.paperFrame.getBoundingClientRect();
-    return rect.width / state.pageWidth;
+  function segmentIntersectsBox(x0, y0, x1, y1, bx, by, bw, bh, pad = 5) {
+    const rx0 = bx - pad, ry0 = by - pad, rx1 = bx + bw + pad, ry1 = by + bh + pad;
+    // 快速包围盒排斥
+    if (Math.max(x0, x1) < rx0 || Math.min(x0, x1) > rx1 || Math.max(y0, y1) < ry0 || Math.min(y0, y1) > ry1) {
+      return false;
+    }
+    // 沿线段采样若干点判断落入（极快且无浮点边界陷阱）
+    const steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 8));
+    for (let s = 0; s <= steps; s++) {
+      const t = s / steps;
+      const px = x0 + (x1 - x0) * t;
+      const py = y0 + (y1 - y0) * t;
+      if (px >= rx0 && px <= rx1 && py >= ry0 && py <= ry1) return true;
+    }
+    return false;
   }
 
+  function drawBrushOverlay(strokePts = null) {
+    const canvas = el.brushCanvas;
+    const w = el.paperFrame.clientWidth;
+    const h = el.paperFrame.clientHeight || Math.round(w * (state.pageHeight / state.pageWidth));
+    if (w <= 0 || h <= 0) return;
+
+    const dpr = window.devicePixelRatio || 1;
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+    }
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    if (state.toolMode !== "brush") return;
+
+    const sc = w / state.pageWidth;
+
+    // 悬停单字淡提示框
+    if (state.hoveredCharKey && !state.selectedCharKeys.has(state.hoveredCharKey)) {
+      const hb = state.charBoxes.find((b) => b.k === state.hoveredCharKey);
+      if (hb) {
+        ctx.fillStyle = "rgba(31, 77, 153, 0.10)";
+        ctx.strokeStyle = "rgba(31, 77, 153, 0.45)";
+        ctx.lineWidth = 1;
+        ctx.fillRect(hb.x * sc - 1, hb.y * sc - 1, hb.w * sc + 2, hb.h * sc + 2);
+        ctx.strokeRect(hb.x * sc - 1, hb.y * sc - 1, hb.w * sc + 2, hb.h * sc + 2);
+      }
+    }
+
+    // 所有已描选中的文字亮蓝荧光高亮
+    if (state.selectedCharKeys.size > 0) {
+      ctx.fillStyle = "rgba(37, 99, 235, 0.22)";
+      ctx.strokeStyle = "rgba(31, 77, 153, 0.85)";
+      ctx.lineWidth = 1.4;
+      for (const b of state.charBoxes) {
+        if (!state.selectedCharKeys.has(b.k)) continue;
+        ctx.fillRect(b.x * sc - 1, b.y * sc - 1, b.w * sc + 2, b.h * sc + 2);
+        ctx.strokeRect(b.x * sc - 1, b.y * sc - 1, b.w * sc + 2, b.h * sc + 2);
+      }
+    }
+
+    // 正在描选时的淡荧光画笔轨迹
+    if (strokePts && strokePts.length > 1) {
+      ctx.beginPath();
+      ctx.moveTo(strokePts[0][0] * sc, strokePts[0][1] * sc);
+      for (let i = 1; i < strokePts.length; i++) {
+        ctx.lineTo(strokePts[i][0] * sc, strokePts[i][1] * sc);
+      }
+      ctx.strokeStyle = "rgba(37, 99, 235, 0.34)";
+      ctx.lineWidth = 14;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.stroke();
+    }
+  }
+
+  function updateCharFloatingBar() {
+    if (state.toolMode !== "brush" || state.selectedCharKeys.size === 0) {
+      el.charFloatingBar.classList.add("hidden");
+      return;
+    }
+    const selBoxes = state.charBoxes.filter((b) => state.selectedCharKeys.has(b.k));
+    if (selBoxes.length === 0) {
+      el.charFloatingBar.classList.add("hidden");
+      return;
+    }
+
+    const previewStr = selBoxes.map((b) => b.c).join("");
+    const shortStr = previewStr.length > 7 ? previewStr.slice(0, 7) + "…" : previewStr;
+    el.cfbTitle.textContent = `已选 ${selBoxes.length} 字「${shortStr}」`;
+
+    const sc = getCanvasScale();
+    let minX = Infinity, minY = Infinity, maxX = -Infinity;
+    for (const b of selBoxes) {
+      minX = Math.min(minX, b.x);
+      minY = Math.min(minY, b.y);
+      maxX = Math.max(maxX, b.x + b.w);
+    }
+
+    el.charFloatingBar.classList.remove("hidden");
+    const barW = el.charFloatingBar.offsetWidth || 430;
+    const frameW = el.paperFrame.clientWidth;
+    const leftPx = Math.max(6, Math.min(frameW - barW - 6, ((minX + maxX) * 0.5) * sc - barW * 0.5));
+    const topPx = Math.max(8, minY * sc - 44);
+    el.charFloatingBar.style.left = `${Math.round(leftPx)}px`;
+    el.charFloatingBar.style.top = `${Math.round(topPx)}px`;
+  }
+
+  function setupBrushCanvas() {
+    let brushing = false;
+    let prevA4 = null;
+    let strokePts = [];
+
+    function clientToA4(ev) {
+      const rect = el.paperFrame.getBoundingClientRect();
+      const sc = rect.width / state.pageWidth;
+      return [(ev.clientX - rect.left) / sc, (ev.clientY - rect.top) / sc];
+    }
+
+    function hitCharAt(ax, ay) {
+      for (const b of state.charBoxes) {
+        if (ax >= b.x - 5 && ax <= b.x + b.w + 5 && ay >= b.y - 5 && ay <= b.y + b.h + 5) {
+          return b;
+        }
+      }
+      return null;
+    }
+
+    el.brushCanvas.addEventListener("mousemove", (e) => {
+      if (state.toolMode !== "brush") return;
+      const [ax, ay] = clientToA4(e);
+      if (!brushing) {
+        const hit = hitCharAt(ax, ay);
+        const nextKey = hit ? hit.k : "";
+        if (nextKey !== state.hoveredCharKey) {
+          state.hoveredCharKey = nextKey;
+          drawBrushOverlay();
+        }
+        return;
+      }
+      if (prevA4) {
+        for (const b of state.charBoxes) {
+          if (segmentIntersectsBox(prevA4[0], prevA4[1], ax, ay, b.x, b.y, b.w, b.h, 4)) {
+            state.selectedCharKeys.add(b.k);
+          }
+        }
+      }
+      prevA4 = [ax, ay];
+      strokePts.push([ax, ay]);
+      drawBrushOverlay(strokePts);
+    });
+
+    el.brushCanvas.addEventListener("mouseleave", () => {
+      if (!brushing && state.hoveredCharKey) {
+        state.hoveredCharKey = "";
+        drawBrushOverlay();
+      }
+    });
+
+    el.brushCanvas.addEventListener("mousedown", (e) => {
+      if (state.toolMode !== "brush" || e.button !== 0) return;
+      e.preventDefault();
+      const [ax, ay] = clientToA4(e);
+      if (!e.shiftKey && !e.ctrlKey) {
+        state.selectedCharKeys.clear();
+      }
+      el.charFloatingBar.classList.add("hidden");
+      const hit = hitCharAt(ax, ay);
+      if (hit) state.selectedCharKeys.add(hit.k);
+
+      brushing = true;
+      prevA4 = [ax, ay];
+      strokePts = [[ax, ay]];
+      drawBrushOverlay(strokePts);
+
+      function onUp() {
+        window.removeEventListener("mouseup", onUp);
+        brushing = false;
+        prevA4 = null;
+        strokePts = [];
+        drawBrushOverlay();
+        updateCharFloatingBar();
+      }
+      window.addEventListener("mouseup", onUp);
+    });
+  }
+
+  function applyCharOverridePatch(patchFn) {
+    if (state.selectedCharKeys.size === 0) return;
+    const cov = ensureCharOverrides();
+    state.selectedCharKeys.forEach((k) => {
+      const next = patchFn({ ...(cov[k] || {}) });
+      if (!next || Object.keys(next).length === 0) delete cov[k];
+      else cov[k] = next;
+    });
+    refreshOverridesButton();
+    scheduleRender(40);
+  }
+
+  // ============================================================
+  // 工具 2：整块框选与直接拖拽排版微调
+  // ============================================================
+
   function updateFloatingBar() {
-    if (!state.layoutMode || state.selectedIds.size === 0) {
+    if (state.toolMode !== "block" || state.selectedIds.size === 0) {
       el.floatingBar.classList.add("hidden");
       return;
     }
@@ -245,12 +487,11 @@
   }
 
   function renderRegionOverlays() {
-    el.interactiveLayer.classList.toggle("disabled", !state.layoutMode);
-    // 清除旧热区节点但保留 marqueeBox
+    el.interactiveLayer.classList.toggle("disabled", state.toolMode !== "block");
     Array.from(el.interactiveLayer.children).forEach((ch) => {
       if (ch !== el.marqueeBox) ch.remove();
     });
-    if (!state.layoutMode) {
+    if (state.toolMode !== "block") {
       el.floatingBar.classList.add("hidden");
       return;
     }
@@ -277,7 +518,6 @@
       handle.title = "拖动缩放该元素大小";
       box.appendChild(handle);
 
-      // 缩放手柄拖动
       handle.addEventListener("mousedown", (e) => {
         e.stopPropagation();
         e.preventDefault();
@@ -296,8 +536,7 @@
           const dx = ev.clientX - startX;
           const dy = ev.clientY - startY;
           const ratio = Math.max(0.55, Math.min(1.85, (origW + dx * 0.8 + dy * 0.4) / Math.max(40, origW)));
-          const newScale = Number((origScale * (ratio / 1.0)).toFixed(2));
-          const clamped = Math.max(0.55, Math.min(1.85, newScale));
+          const clamped = Math.max(0.55, Math.min(1.85, Number((origScale * ratio).toFixed(2))));
           box.style.width = `${origW * (clamped / origScale)}px`;
           box.style.height = `${origH * (clamped / origScale)}px`;
           el.fbScaleVal.textContent = `${Math.round(clamped * 100)}%`;
@@ -318,7 +557,6 @@
         window.addEventListener("mouseup", onUp);
       });
 
-      // 点击选中 & 拖动移动位置
       box.addEventListener("mousedown", (e) => {
         if (e.target === handle) return;
         e.stopPropagation();
@@ -331,7 +569,6 @@
           state.selectedIds = new Set([reg.block_id]);
         }
 
-        // 同步高亮选中框
         el.interactiveLayer.querySelectorAll(".region-box").forEach((b) => {
           b.classList.toggle("selected", state.selectedIds.has(Number(b.dataset.blockId)));
         });
@@ -393,7 +630,7 @@
 
   function setupMarqueeSelect() {
     el.interactiveLayer.addEventListener("mousedown", (e) => {
-      if (!state.layoutMode || e.target !== el.interactiveLayer) return;
+      if (state.toolMode !== "block" || e.target !== el.interactiveLayer) return;
       e.preventDefault();
       const frameRect = el.paperFrame.getBoundingClientRect();
       const sx = e.clientX - frameRect.left;
@@ -437,9 +674,7 @@
         const hitIds = new Set();
         state.regions.forEach((r) => {
           const rx1 = r.x + r.w, ry1 = r.y + r.h;
-          if (r.x <= mx1 && rx1 >= mx0 && r.y <= my1 && ry1 >= my0) {
-            hitIds.add(r.block_id);
-          }
+          if (r.x <= mx1 && rx1 >= mx0 && r.y <= my1 && ry1 >= my0) hitIds.add(r.block_id);
         });
         state.selectedIds = hitIds;
         renderRegionOverlays();
@@ -451,7 +686,7 @@
   }
 
   // ============================================================
-  // 左侧编辑器：鼠标选中文字改颜色 / 下划线 / 字号
+  // 左侧编辑器局部样式
   // ============================================================
 
   function wrapEditorSelection(openTag, closeTag, stripRegex = null) {
@@ -459,13 +694,11 @@
     const start = ta.selectionStart ?? 0;
     const end = ta.selectionEnd ?? 0;
     if (start === end) {
-      showToast("请先在左侧编辑器中用鼠标选中一段文字");
+      showToast("请先在左侧编辑器中选中文字，或直接在右侧 A4 预览图用鼠标划过任意几个字！");
       return;
     }
     let selected = ta.value.slice(start, end);
-    if (stripRegex) {
-      selected = selected.replace(stripRegex, "$1");
-    }
+    if (stripRegex) selected = selected.replace(stripRegex, "$1");
     const replacement = openTag + selected + closeTag;
     ta.value = ta.value.slice(0, start) + replacement + ta.value.slice(end);
     ta.focus();
@@ -493,7 +726,7 @@
   }
 
   // ============================================================
-  // 预览渲染与导出请求
+  // 预览渲染与导出
   // ============================================================
 
   async function renderPreview() {
@@ -527,6 +760,7 @@
       state.pageWidth = data.page_width || 1654;
       state.pageHeight = data.page_height || 2339;
       state.regions = data.regions || [];
+      state.charBoxes = data.char_boxes || [];
 
       el.previewImg.src = data.image_data_url;
       el.pageIndicator.textContent = `第 ${state.pageIndex + 1} / ${state.totalPages} 页`;
@@ -542,6 +776,7 @@
         el.docSelect.classList.add("hidden");
       }
       applyZoom();
+      updateCharFloatingBar();
     } catch (err) {
       if (err.name === "AbortError") return;
       el.renderStatus.textContent = "渲染失败";
@@ -555,7 +790,7 @@
     const oldText = btnEl.textContent;
     btnEl.disabled = true;
     btnEl.textContent = "导出中…";
-    showToast(`正在生成 200 DPI 高清 ${label}（含全部手动微调）…`, 6000);
+    showToast(`正在生成 200 DPI 高清 ${label}（含全部单字描选与排版微调）…`, 6000);
 
     try {
       const resp = await fetch(endpoint, {
@@ -625,24 +860,20 @@
         el.editor.value = data.markdown || "";
         if (data.filename) el.filename.value = data.filename;
         state.config.block_overrides = {};
+        state.config.char_overrides = {};
         state.selectedIds.clear();
+        state.selectedCharKeys.clear();
         state.pageIndex = 0;
         state.docIndex = 0;
         updateEditorStats();
         refreshOverridesButton();
 
         const info = data.info || {};
-        if (info.mode === "ocr_pdf") {
-          showToast(`离线 OCR 识别完成：共 ${info.page_count} 页扫描版 PDF`, 3500);
-        } else if (info.mode === "hybrid_pdf") {
-          showToast(`混合 PDF 导入完成：电子 ${info.digital_pages} 页 + OCR ${info.ocr_pages} 页`, 3500);
-        } else if (info.mode === "digital_pdf") {
-          showToast(`已导入电子版 PDF（共 ${info.page_count} 页）`, 3000);
-        } else if (info.mode === "ocr_image") {
-          showToast(`离线 OCR 识别图片完成：${file.name}`, 3000);
-        } else {
-          showToast(`已导入文档：${file.name}`);
-        }
+        if (info.mode === "ocr_pdf") showToast(`离线 OCR 识别完成：共 ${info.page_count} 页扫描版 PDF`, 3500);
+        else if (info.mode === "hybrid_pdf") showToast(`混合 PDF 导入完成：电子 ${info.digital_pages} 页 + OCR ${info.ocr_pages} 页`, 3500);
+        else if (info.mode === "digital_pdf") showToast(`已导入电子版 PDF（共 ${info.page_count} 页）`, 3000);
+        else if (info.mode === "ocr_image") showToast(`离线 OCR 识别图片完成：${file.name}`, 3000);
+        else showToast(`已导入文档：${file.name}`);
         renderPreview();
       } catch (err) {
         showToast(`文档导入失败：${err.message}`, 4500);
@@ -656,7 +887,9 @@
       const stem = file.name.replace(/\.[^.]+$/, "");
       if (stem) el.filename.value = stem;
       state.config.block_overrides = {};
+      state.config.char_overrides = {};
       state.selectedIds.clear();
+      state.selectedCharKeys.clear();
       state.pageIndex = 0;
       state.docIndex = 0;
       updateEditorStats();
@@ -682,10 +915,12 @@
   }
 
   function populateCustomGlyphDropdown(sets) {
+    state.customGlyphSets = sets || [];
     const cur = state.config.custom_glyph_set || "";
     const opts = ['<option value="">未启用（仅用基础字库）</option>'];
-    (sets || []).forEach((s) => {
-      opts.push(`<option value="${s.name}">${s.name}（已收录 ${s.count} 字）</option>`);
+    state.customGlyphSets.forEach((s) => {
+      const vtxt = s.variants_total && s.variants_total > s.count ? ` / ${s.variants_total} 变体` : "";
+      opts.push(`<option value="${s.name}">${s.name}（${s.count} 字${vtxt}）</option>`);
     });
     el.cfgCustomGlyph.innerHTML = opts.join("");
     el.cfgCustomGlyph.value = cur;
@@ -704,9 +939,17 @@
       }
     });
 
-    // 方向键微调选中块位置
     window.addEventListener("keydown", (e) => {
-      if (!state.layoutMode || state.selectedIds.size === 0) return;
+      if (e.key === "Escape") {
+        state.selectedCharKeys.clear();
+        state.selectedIds.clear();
+        el.charFloatingBar.classList.add("hidden");
+        el.floatingBar.classList.add("hidden");
+        renderRegionOverlays();
+        drawBrushOverlay();
+        return;
+      }
+      if (state.toolMode !== "block" || state.selectedIds.size === 0) return;
       if (document.activeElement === el.editor || ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
       const step = e.shiftKey ? 16 : 4;
       let dx = 0, dy = 0;
@@ -727,7 +970,73 @@
       scheduleRender(120);
     });
 
-    // 左侧局部样式按钮
+    // 工具切换：自由描选文字 vs 整块框选排版
+    el.btnBrushMode.addEventListener("click", () => setToolMode("brush"));
+    el.btnLayoutMode.addEventListener("click", () => setToolMode("block"));
+
+    // 自由描选单字悬浮条事件
+    document.querySelectorAll("[data-char-color]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const col = btn.dataset.charColor;
+        applyCharOverridePatch((o) => {
+          if (col) o.color = col;
+          else delete o.color;
+          return o;
+        });
+      });
+    });
+
+    el.cfbCustomColor.addEventListener("change", () => {
+      const hex = el.cfbCustomColor.value;
+      applyCharOverridePatch((o) => {
+        o.color = hex;
+        return o;
+      });
+    });
+
+    document.querySelectorAll("[data-char-ul]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const ul = btn.dataset.charUl;
+        applyCharOverridePatch((o) => {
+          if (o.underline === ul) delete o.underline;
+          else o.underline = ul;
+          return o;
+        });
+      });
+    });
+
+    document.querySelectorAll("[data-char-box]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const bx = btn.dataset.charBox;
+        applyCharOverridePatch((o) => {
+          if (o.box === bx) delete o.box;
+          else o.box = bx;
+          return o;
+        });
+      });
+    });
+
+    $("cfb-scale-down").addEventListener("click", () => {
+      applyCharOverridePatch((o) => {
+        const cur = Number(o.scale ?? 1.0);
+        o.scale = Number(Math.max(0.72, cur - 0.1).toFixed(2));
+        return o;
+      });
+    });
+
+    $("cfb-scale-up").addEventListener("click", () => {
+      applyCharOverridePatch((o) => {
+        const cur = Number(o.scale ?? 1.0);
+        o.scale = Number(Math.min(1.5, cur + 0.1).toFixed(2));
+        return o;
+      });
+    });
+
+    $("cfb-reset").addEventListener("click", () => {
+      applyCharOverridePatch(() => ({}));
+    });
+
+    // 左侧编辑器局部样式按钮
     const COLOR_STRIP_RE = /\[(?:red|blue|black|green|purple|crimson|blue_black|dark_blue|color=[^\]]+)\]([\s\S]*?)\[\/(?:red|blue|black|green|purple|crimson|blue_black|dark_blue|color)\]/g;
     document.querySelectorAll("[data-inline-color]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -765,7 +1074,7 @@
       }
       const cleaned = ta.value
         .slice(start, end)
-        .replace(/\[\/?(?:red|blue|black|green|purple|crimson|blue_black|dark_blue|color|u|ru|wave|size)(?:=[^\]]+)?\]/g, "");
+        .replace(/\[\/?(?:red|blue|black|green|purple|crimson|blue_black|dark_blue|color|u|ru|wave|box|rbox|bbox|size)(?:=[^\]]+)?\]/g, "");
       ta.value = ta.value.slice(0, start) + cleaned + ta.value.slice(end);
       ta.focus();
       ta.selectionStart = start;
@@ -774,7 +1083,7 @@
       scheduleRender(120);
     });
 
-    // 悬浮微调条按钮
+    // 整块悬浮条按钮
     document.querySelectorAll("[data-blk-color]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const col = btn.dataset.blkColor;
@@ -831,19 +1140,16 @@
       scheduleRender(40);
     });
 
-    el.btnLayoutMode.addEventListener("click", () => {
-      state.layoutMode = !state.layoutMode;
-      el.btnLayoutMode.classList.toggle("active", state.layoutMode);
-      if (!state.layoutMode) state.selectedIds.clear();
-      renderRegionOverlays();
-    });
-
     el.btnClearOverrides.addEventListener("click", () => {
       state.config.block_overrides = {};
+      state.config.char_overrides = {};
       state.selectedIds.clear();
+      state.selectedCharKeys.clear();
+      el.charFloatingBar.classList.add("hidden");
+      el.floatingBar.classList.add("hidden");
       refreshOverridesButton();
       renderPreview();
-      showToast("已还原全部手动排版微调");
+      showToast("已还原全部排版微调与单字描选标注");
     });
 
     // 拖拽文件到编辑器
@@ -863,11 +1169,8 @@
       const file = e.dataTransfer?.files?.[0];
       if (!file) return;
       const low = file.name.toLowerCase();
-      if (/\.(svg|png|jpe?g|webp|bmp)$/.test(low)) {
-        uploadAssetFile(file);
-      } else {
-        loadDocumentFile(file);
-      }
+      if (/\.(svg|png|jpe?g|webp|bmp)$/.test(low)) uploadAssetFile(file);
+      else loadDocumentFile(file);
     });
 
     $("file-md-input").addEventListener("change", (e) => {
@@ -889,7 +1192,9 @@
     $("btn-load-sample").addEventListener("click", () => {
       el.editor.value = state.sampleMarkdown;
       state.config.block_overrides = {};
+      state.config.char_overrides = {};
       state.selectedIds.clear();
+      state.selectedCharKeys.clear();
       state.pageIndex = 0;
       state.docIndex = 0;
       updateEditorStats();
@@ -901,7 +1206,9 @@
     $("btn-clear-editor").addEventListener("click", () => {
       el.editor.value = "";
       state.config.block_overrides = {};
+      state.config.char_overrides = {};
       state.selectedIds.clear();
+      state.selectedCharKeys.clear();
       state.pageIndex = 0;
       updateEditorStats();
       refreshOverridesButton();
@@ -915,6 +1222,7 @@
       state.docIndex = 0;
       state.pageIndex = 0;
       state.selectedIds.clear();
+      state.selectedCharKeys.clear();
       renderPreview();
     });
 
@@ -922,6 +1230,7 @@
       state.docIndex = Number(el.docSelect.value);
       state.pageIndex = 0;
       state.selectedIds.clear();
+      state.selectedCharKeys.clear();
       renderPreview();
     });
 
@@ -934,6 +1243,7 @@
       if (state.pageIndex > 0) {
         state.pageIndex -= 1;
         state.selectedIds.clear();
+        state.selectedCharKeys.clear();
         renderPreview();
       }
     });
@@ -942,6 +1252,7 @@
       if (state.pageIndex < state.totalPages - 1) {
         state.pageIndex += 1;
         state.selectedIds.clear();
+        state.selectedCharKeys.clear();
         renderPreview();
       }
     });
@@ -968,7 +1279,10 @@
 
     window.addEventListener("resize", () => {
       if (state.zoomMode === "fit") applyZoom();
-      else renderRegionOverlays();
+      else {
+        renderRegionOverlays();
+        drawBrushOverlay();
+      }
     });
 
     $("btn-reroll-seed").addEventListener("click", () => {
@@ -1006,7 +1320,15 @@
     });
 
     el.cfgCustomGlyph.addEventListener("change", () => {
-      state.config.custom_glyph_set = el.cfgCustomGlyph.value;
+      const name = el.cfgCustomGlyph.value;
+      state.config.custom_glyph_set = name;
+      // 若该真迹库绑定了学习到的个人风格 DNA，自动同步风格参数
+      const hit = state.customGlyphSets.find((s) => s.name === name);
+      if (hit && hit.style_profile && Object.keys(hit.style_profile).length > 0) {
+        state.config = { ...state.config, ...hit.style_profile, custom_glyph_set: name };
+        syncControlsFromConfig();
+        showToast(`已切换真迹库「${name}」并同步对应笔迹风格参数`);
+      }
       scheduleRender(100);
     });
 
@@ -1062,22 +1384,67 @@
     });
 
     $("btn-reset-config").addEventListener("click", () => {
-      state.config = { ...state.defaultConfig, block_overrides: {} };
+      state.config = { ...state.defaultConfig, block_overrides: {}, char_overrides: {} };
       state.activePresetId = "clean_scan";
       state.selectedIds.clear();
+      state.selectedCharKeys.clear();
       syncControlsFromConfig();
       renderPreview();
-      showToast("已重置全部参数与排版微调");
+      showToast("已重置全部参数、单字描选与排版微调");
     });
 
-    // 个人高频真迹工坊弹窗
+    // 个人字迹工坊弹窗与选项卡
     $("btn-open-glyph-modal").addEventListener("click", () => {
       el.glyphUploadMsg.textContent = "";
+      el.notesLearnMsg.classList.add("hidden");
       el.glyphModal.classList.remove("hidden");
     });
     $("btn-close-glyph-modal").addEventListener("click", () => el.glyphModal.classList.add("hidden"));
     el.glyphModal.addEventListener("click", (e) => {
       if (e.target === el.glyphModal) el.glyphModal.classList.add("hidden");
+    });
+
+    document.querySelectorAll("[data-glyph-tab]").forEach((tabBtn) => {
+      tabBtn.addEventListener("click", () => {
+        const target = tabBtn.dataset.glyphTab;
+        document.querySelectorAll("[data-glyph-tab]").forEach((b) => b.classList.toggle("active", b === tabBtn));
+        $("glyph-tab-notes").classList.toggle("hidden", target !== "notes");
+        $("glyph-tab-template").classList.toggle("hidden", target !== "template");
+      });
+    });
+
+    // 直接上传个人手写扫描 PDF / 照片自动学习
+    $("file-learn-notes").addEventListener("change", async (e) => {
+      const f = e.target.files?.[0];
+      e.target.value = "";
+      if (!f) return;
+      const form = new FormData();
+      form.append("file", f);
+      form.append("pack_name", el.notesPackName.value.trim() || "我的笔记字迹");
+      form.append("max_pages", "12");
+
+      el.notesLearnMsg.classList.remove("hidden");
+      el.notesLearnMsg.textContent = `正在分析「${f.name}」的笔迹 DNA 并自动挖掘多变体真迹（10 页 PDF 约需 8~18 秒，请稍候）…`;
+      try {
+        const resp = await fetch("/api/glyphs/learn-notes", { method: "POST", body: form });
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.detail || "学习失败");
+        const sp = data.style_profile || {};
+        el.notesLearnMsg.innerHTML =
+          `<strong>学习完成！已分析 ${data.pages_analyzed} 页（识别 ${data.recognized_lines} 行手写文本）</strong><br>` +
+          `• 自动测绘笔迹 DNA：字形宽窄 <code>${sp.aspect_x}</code>，笔尖粗细 <code>${sp.stroke_boldness}</code>，横画上挑 <code>${sp.stroke_uptilt}°</code>，推荐底字库 <code>${sp.font}</code><br>` +
+          `• 已自动挖掘入库 <strong>${data.total_chars} 个去重真迹字（共 ${data.variants_total} 个手写变体）</strong>` +
+          (data.sample_chars ? `<br>• 部分已收录真迹字：${data.sample_chars}` : "");
+
+        populateCustomGlyphDropdown(data.custom_glyph_sets);
+        state.config = { ...state.config, ...sp, custom_glyph_set: data.pack_name };
+        state.activePresetId = "";
+        syncControlsFromConfig();
+        renderPreview();
+        showToast(`已生成并启用个人字迹方案「${data.pack_name}」！`, 3800);
+      } catch (err) {
+        el.notesLearnMsg.textContent = `学习失败：${err.message}`;
+      }
     });
 
     $("file-glyph-upload").addEventListener("change", async (e) => {
@@ -1086,14 +1453,14 @@
       if (!f) return;
       const form = new FormData();
       form.append("file", f);
-      form.append("pack_name", el.glyphPackName.value.trim() || "我的真迹");
+      form.append("pack_name", el.glyphPackName.value.trim() || "我的笔记字迹");
       form.append("page_no", el.glyphPageNo.value);
       el.glyphUploadMsg.textContent = "正在自动定位网格并提取手写真迹…";
       try {
         const resp = await fetch("/api/glyphs/ingest", { method: "POST", body: form });
         const data = await resp.json();
         if (!resp.ok) throw new Error(data.detail || "提取失败");
-        el.glyphUploadMsg.textContent = `提取成功！本页入库 ${data.extracted_this_page} 个字，真迹库「${data.pack_name}」累计共 ${data.total_chars} 字。`;
+        el.glyphUploadMsg.textContent = `提取成功！本页入库 ${data.extracted_this_page} 个字，真迹库「${data.pack_name}」累计共 ${data.total_chars} 字（${data.variants_total} 变体）。`;
         populateCustomGlyphDropdown(data.custom_glyph_sets);
         state.config.custom_glyph_set = data.pack_name;
         el.cfgCustomGlyph.value = data.pack_name;
@@ -1108,6 +1475,7 @@
     $("btn-export-pdf").addEventListener("click", (e) => triggerExport("/api/export/pdf", e.currentTarget, "PDF"));
     $("btn-export-zip").addEventListener("click", (e) => triggerExport("/api/export/zip", e.currentTarget, "ZIP"));
 
+    setupBrushCanvas();
     setupMarqueeSelect();
   }
 
@@ -1149,11 +1517,13 @@
         ? { ...state.defaultConfig, ...JSON.parse(cachedCfg) }
         : { ...state.defaultConfig };
       ensureOverrides();
+      ensureCharOverrides();
       populateCustomGlyphDropdown(meta.custom_glyph_sets);
 
       updateEditorStats();
       syncControlsFromConfig();
       bindEvents();
+      setToolMode("brush");
       await renderPreview();
     } catch (err) {
       showToast(`初始化失败：${err.message}`, 5000);

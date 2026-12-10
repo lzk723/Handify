@@ -73,6 +73,8 @@
           <button class="chip" data-inline-wrap="u" title="给选中文字加手绘下划线">下划线</button>
           <button class="chip" data-inline-wrap="ru" title="给选中文字加红色重点下划线">红线</button>
           <button class="chip" data-inline-wrap="wave" title="给选中文字加波浪线">波浪线</button>
+          <button class="chip" data-inline-wrap="rbox" title="用手绘红框把选中文字圈起来">红框</button>
+          <button class="chip" data-inline-wrap="box" title="用手绘黑框把选中文字圈起来">黑框</button>
           <button class="chip" data-inline-size="1.18" title="将选中文字局部放大">字大+</button>
           <button class="chip" id="btn-clear-inline-style" title="清除选中文字的颜色与下划线标记">清除</button>
         </div>
@@ -117,10 +119,15 @@
           </div>
 
           <div class="preview-tools">
-            <button class="btn-mini active" id="btn-layout-mode" title="开启后可在 A4 预览图上点击或框选任意段落/表格/插图，直接拖拽移动位置、拖角标缩放大小或一键改色">
-              ✋ 框选调排版
-            </button>
-            <button class="btn-mini hidden" id="btn-clear-overrides" title="清除全部手动拖拽与缩放微调">还原排版</button>
+            <div class="tool-switcher" role="group" aria-label="画布交互工具">
+              <button class="btn-mini active" id="btn-brush-mode" title="自由描选文字：按住鼠标左键在预览图上直接划过任意几个字，即可单独改红/蓝/黑/加红框/下划线">
+                🖌️ 自由描选字
+              </button>
+              <button class="btn-mini" id="btn-layout-mode" title="整块排版微调：点击或框选段落/公式/表格/插图，直接拖拽移动位置或拖动角标缩放表格大小">
+                ✋ 框选调排版
+              </button>
+            </div>
+            <button class="btn-mini hidden" id="btn-clear-overrides" title="清除全部手动拖拽、缩放与单字描选标注">还原微调</button>
             <div class="zoom-group">
               <button class="btn-mini" data-zoom="fit">适应</button>
               <button class="btn-mini" data-zoom="0.75">75%</button>
@@ -139,11 +146,38 @@
         <div class="canvas-stage" id="canvas-stage">
           <div class="paper-frame" id="paper-frame">
             <img id="preview-img" alt="A4 手写预览页" draggable="false" />
-            <!-- 交互框选与拖拽微调叠加层 -->
-            <div class="interactive-layer" id="interactive-layer">
+            <!-- 自由描选单字画笔层（60FPS Canvas 渲染，支持任意局部选字） -->
+            <canvas class="brush-canvas" id="brush-canvas"></canvas>
+            <!-- 整块框选与拖拽微调叠加层 -->
+            <div class="interactive-layer disabled" id="interactive-layer">
               <div class="marquee-box hidden" id="marquee-box"></div>
             </div>
-            <!-- 选中元素悬浮快捷微调栏 -->
+            <!-- 自由描选单字悬浮标注条 -->
+            <div class="floating-bar hidden" id="char-floating-bar">
+              <span class="fb-title" id="cfb-title">已描选 0 字</span>
+              <span class="mini-sep"></span>
+              <button class="color-dot fb-dot" data-char-color="" style="background:linear-gradient(135deg,#fff 45%,#d33 45%,#d33 55%,#fff 55%)" title="恢复默认墨色"></button>
+              <button class="color-dot fb-dot" data-char-color="black" style="--c:#0a0b0e" title="黑笔"></button>
+              <button class="color-dot fb-dot" data-char-color="red" style="--c:#be2026" title="红笔"></button>
+              <button class="color-dot fb-dot" data-char-color="blue" style="--c:#184eb6" title="蓝笔"></button>
+              <button class="color-dot fb-dot" data-char-color="green" style="--c:#187642" title="绿笔"></button>
+              <button class="color-dot fb-dot" data-char-color="purple" style="--c:#682e9e" title="紫笔"></button>
+              <label class="color-dot fb-dot color-dot-custom" title="自定义墨色">
+                <input type="color" id="cfb-custom-color" value="#be2026" />
+                <span>+</span>
+              </label>
+              <span class="mini-sep"></span>
+              <button class="fb-btn" data-char-ul="red" title="加红色重点下划线">红线</button>
+              <button class="fb-btn" data-char-ul="single" title="加同色手绘下划线">下划线</button>
+              <button class="fb-btn" data-char-ul="wave" title="加波浪线">波浪</button>
+              <button class="fb-btn" data-char-box="red_box" title="用手绘红框框出所选文字">红框</button>
+              <button class="fb-btn" data-char-box="black_box" title="用手绘黑框框出所选文字">黑框</button>
+              <span class="mini-sep"></span>
+              <button class="fb-btn" id="cfb-scale-down" title="局部字号缩小">A-</button>
+              <button class="fb-btn" id="cfb-scale-up" title="局部字号放大">A+</button>
+              <button class="fb-btn fb-danger" id="cfb-reset" title="清除所选文字的全部标注">清除</button>
+            </div>
+            <!-- 整块选中元素悬浮微调条 -->
             <div class="floating-bar hidden" id="floating-bar">
               <span class="fb-title" id="fb-title">已选 1 项</span>
               <span class="mini-sep"></span>
@@ -223,7 +257,7 @@
             <div class="field-row">
               <div class="slider-head">
                 <label for="cfg-custom_glyph_set">个人高频真迹融合</label>
-                <button class="btn-mini btn-accent" id="btn-open-glyph-modal">采集/管理</button>
+                <button class="btn-mini btn-accent" id="btn-open-glyph-modal">学习我的字迹</button>
               </div>
               <select id="cfg-custom_glyph_set" class="select-full">
                 <option value="">未启用（仅用基础字库）</option>
@@ -276,10 +310,18 @@
 
             <div class="slider-row">
               <div class="slider-head">
-                <label for="cfg-slant_bias">整体书写倾角（左倾 ↔ 右倾行书）</label>
+                <label for="cfg-slant_bias">竖画整体倾角（左倾 ↔ 右倾）</label>
                 <span class="val" id="val-slant_bias">0.0°</span>
               </div>
               <input type="range" id="cfg-slant_bias" min="-6.0" max="10.0" step="0.5" value="0.0" />
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-head">
+                <label for="cfg-stroke_uptilt">横画右上挑势（硬笔行楷感）</label>
+                <span class="val" id="val-stroke_uptilt">0.0°</span>
+              </div>
+              <input type="range" id="cfg-stroke_uptilt" min="-5.0" max="8.0" step="0.2" value="0.0" />
             </div>
 
             <div class="slider-row">
@@ -361,10 +403,10 @@
 
             <div class="slider-row">
               <div class="slider-head">
-                <label for="cfg-aspect_x">字形宽窄（修长 ↔ 圆润）</label>
+                <label for="cfg-aspect_x">字形宽窄（瘦长 ↔ 圆润）</label>
                 <span class="val" id="val-aspect_x">0.94</span>
               </div>
-              <input type="range" id="cfg-aspect_x" min="0.82" max="1.12" step="0.01" value="0.94" />
+              <input type="range" id="cfg-aspect_x" min="0.68" max="1.12" step="0.01" value="0.94" />
             </div>
 
             <div class="margin-grid">
@@ -397,17 +439,40 @@
     </main>
   </div>
 
-  <!-- 个人高频真迹采集工坊弹窗 -->
+  <!-- 个人字迹工坊弹窗（支持：直接上传手写扫描 PDF 自动学习 + 标准 180 格采集表） -->
   <div class="modal-backdrop hidden" id="glyph-modal">
     <div class="modal-card">
       <div class="modal-header">
         <div>
-          <div class="modal-title">个人高频真迹工坊（混合字库融合）</div>
-          <div class="modal-sub">手写 180 个高频汉字、数字与符号，其余生僻字自动用基础字库兜底</div>
+          <div class="modal-title">个人字迹工坊（自动学习手写笔记 + 多变体真迹融合）</div>
+          <div class="modal-sub">支持直接上传你自己的手写扫描 PDF 笔记自动提取字迹 DNA 与高频真迹，也可用标准采集表补充</div>
         </div>
         <button class="btn-icon" id="btn-close-glyph-modal">×</button>
       </div>
-      <div class="modal-body">
+      <div class="modal-tabs">
+        <button class="modal-tab active" data-glyph-tab="notes">🔥 上传我的手写笔记 PDF 自动学习（推荐）</button>
+        <button class="modal-tab" data-glyph-tab="template">📋 标准 180 格采集表精准补充</button>
+      </div>
+      <div class="modal-body" id="glyph-tab-notes">
+        <div class="modal-step">
+          <div class="step-num">★</div>
+          <div class="step-content">
+            <div class="step-title">直接上传你的手写扫描 PDF 或手写笔记照片</div>
+            <p class="step-desc">
+              系统将自动分析你的<strong>真实字形瘦长比、笔尖粗细、横画上挑势、行起伏节奏</strong>并校准参数，同时用离线 OCR 自动挖掘清晰单字真迹（每字最多保留 4 个不同手写变体，彻底告别重复字体感）。
+            </p>
+            <div class="glyph-form">
+              <input type="text" id="notes-pack-name" class="input-text" value="我的笔记字迹" placeholder="字迹方案名称" />
+              <label class="btn btn-primary" id="btn-learn-notes-label">
+                <input type="file" id="file-learn-notes" accept=".pdf,.png,.jpg,.jpeg,.webp" hidden />
+                选择手写扫描 PDF / 照片开始学习
+              </label>
+            </div>
+            <div id="notes-learn-msg" class="learn-report hidden"></div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-body hidden" id="glyph-tab-template">
         <div class="modal-step">
           <div class="step-num">1</div>
           <div class="step-content">
@@ -421,7 +486,7 @@
           <div class="step-content">
             <div class="step-title">上传填写后的采集表图片自动切图入库</div>
             <div class="glyph-form">
-              <input type="text" id="glyph-pack-name" class="input-text" value="我的真迹" placeholder="真迹库名称" />
+              <input type="text" id="glyph-pack-name" class="input-text" value="我的笔记字迹" placeholder="真迹库名称" />
               <select id="glyph-page-no" class="select-compact">
                 <option value="1">第 1 页（高频 90 汉字）</option>
                 <option value="2">第 2 页（数字/字母/符号）</option>

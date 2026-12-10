@@ -88,7 +88,8 @@ class RenderConfig:
     # 多维拟人手写自然度参数
     chaos: float = 1.0                 # 全局自然度总倍率 (0.0 ~ 2.2)
     elastic_warp: float = 0.55         # 非刚性微弹性形变 (0.0 ~ 1.6，打破同字同骨架规律)
-    slant_bias: float = 0.0            # 整体字迹倾斜倾向 (-6.0° ~ +10.0°)
+    slant_bias: float = 0.0            # 整体竖画左右倾角 (-6.0° ~ +10.0°)
+    stroke_uptilt: float = 0.0         # 横画右上挑势 (-5.0° ~ +8.0°，还原硬笔行楷神韵)
     size_jitter: float = 1.0           # 单字大小起伏倍率 (0.0 ~ 2.2)
     angle_jitter: float = 1.0          # 单字旋转波动倍率 (0.0 ~ 2.2)
     line_wave: float = 1.0             # 整行基线起伏与斜率倍率 (0.0 ~ 2.2)
@@ -103,6 +104,8 @@ class RenderConfig:
 
     # 可视化画布单块手动微调覆盖层：{ "block_id": { dx, dy, scale, color, underline } }
     block_overrides: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    # 自由描选单字级样式覆盖层：{ "block_id:seq": { color, underline, box, scale } }
+    char_overrides: Dict[str, Dict[str, Any]] = field(default_factory=dict)
 
     def resolve_ink_rgb(self) -> Tuple[int, int, int]:
         return parse_hex_color(self.ink_color)
@@ -135,19 +138,22 @@ class RenderConfig:
         filtered = {k: v for k, v in data.items() if k in valid_fields and v is not None}
         if "block_overrides" in filtered and not isinstance(filtered["block_overrides"], dict):
             filtered["block_overrides"] = {}
+        if "char_overrides" in filtered and not isinstance(filtered["char_overrides"], dict):
+            filtered["char_overrides"] = {}
         cfg = cls(**filtered)
         cfg.paper_type = cfg.paper_type if cfg.paper_type in ("blank", "lined", "grid") else "blank"
         cfg.postprocess = cfg.postprocess if cfg.postprocess in ("none", "scan", "camscanner", "photo") else "scan"
         cfg.image_mode = cfg.image_mode if cfg.image_mode in ("sketch", "grayscale") else "sketch"
         cfg.font_size = float(max(26.0, min(58.0, cfg.font_size)))
-        cfg.aspect_x = float(max(0.78, min(1.15, cfg.aspect_x)))
-        cfg.word_spacing = float(max(-5.0, min(10.0, cfg.word_spacing)))
+        cfg.aspect_x = float(max(0.66, min(1.15, cfg.aspect_x)))
+        cfg.word_spacing = float(max(-6.0, min(10.0, cfg.word_spacing)))
         cfg.line_spacing = float(max(44.0, min(92.0, cfg.line_spacing)))
         cfg.ink_density = float(max(0.65, min(1.35, cfg.ink_density)))
         cfg.stroke_boldness = float(max(0.65, min(1.55, cfg.stroke_boldness)))
         cfg.chaos = float(max(0.0, min(2.5, cfg.chaos)))
         cfg.elastic_warp = float(max(0.0, min(1.8, cfg.elastic_warp)))
         cfg.slant_bias = float(max(-8.0, min(12.0, cfg.slant_bias)))
+        cfg.stroke_uptilt = float(max(-6.0, min(9.0, cfg.stroke_uptilt)))
         cfg.size_jitter = float(max(0.0, min(2.5, cfg.size_jitter)))
         cfg.angle_jitter = float(max(0.0, min(2.5, cfg.angle_jitter)))
         cfg.line_wave = float(max(0.0, min(2.5, cfg.line_wave)))

@@ -1,22 +1,23 @@
 # -*- coding: utf-8 -*-
-"""个人高频真迹采集模板生成、自动切图入库与混合字迹加载器（V1.2）。"""
+"""个人高频真迹多变体字库管理与标准 180 格采集模板处理（V1.3 支持每字多变体与绑定风格 DNA）。"""
 
 from __future__ import annotations
 
 import io
 import json
 import os
-from typing import Dict, List, Optional, Tuple
+import random
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from .config import CUSTOM_GLYPH_DIR, FONT_PRESETS, PAGE_HEIGHT, PAGE_WIDTH
 
-# 精选 180 个工科作业高频字符（90 格/页 × 2 页）：覆盖 60%+ 日常笔迹出现频率
+# 精选 180 个工科作业高频字符（90 格/页 × 2 页）
 HIGH_FREQ_CHARS_PAGE1 = list(
     "的一是在不了有和人这中大为上个国我以要他时来用们生到作地于出就分对成会可主发年动同工也能下过子说产种面而方后多定行学法所民得经十三之进着等部度家电力里如水化高自二理起小物现实加量都两体制机当使点从业本去把性好应开它合还因"
-)  # 前 100 汉字取前 90 个
+)
 PAGE1_CHARS = HIGH_FREQ_CHARS_PAGE1[:90]
 
 PAGE2_CHARS = list(
@@ -31,7 +32,6 @@ TEMPLATE_PAGES = {
     2: PAGE2_CHARS,
 }
 
-# 模板几何参数（A4 @ 200 DPI）
 GRID_COLS = 9
 GRID_ROWS = 10
 GRID_LEFT = 122
@@ -39,6 +39,7 @@ GRID_TOP = 240
 CELL_W = 156
 CELL_H = 192
 MARKER_SIZE = 34
+MAX_VARIANTS_PER_CHAR = 4
 
 
 def _grid_corner_centers() -> List[Tuple[float, float]]:
@@ -53,8 +54,55 @@ def _grid_corner_centers() -> List[Tuple[float, float]]:
     ]
 
 
+def sanitize_pack_name(pack_name: str) -> str:
+    safe = "".join(
+        c for c in (pack_name or "").strip() if c.isalnum() or c in ("_", "-", " ") or "\u4e00" <= c <= "\u9fff"
+    ).strip()
+    return safe or "我的真迹"
+
+
+def _normalize_manifest_chars(raw_chars: Dict[str, Union[str, List[str]]]) -> Dict[str, List[str]]:
+    norm: Dict[str, List[str]] = {}
+    for ch, val in (raw_chars or {}).items():
+        if isinstance(val, list):
+            clean = [str(x) for x in val if x]
+            if clean:
+                norm[ch] = clean
+        elif isinstance(val, str) and val:
+            norm[ch] = [val]
+    return norm
+
+
+def load_pack_manifest(pack_dir: str) -> Dict[str, Any]:
+    mp = os.path.join(pack_dir, "manifest.json")
+    if os.path.exists(mp):
+        try:
+            with open(mp, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            data["chars"] = _normalize_manifest_chars(data.get("chars", {}))
+            return data
+        except Exception:
+            pass
+    return {"name": os.path.basename(pack_dir), "count": 0, "variants_total": 0, "chars": {}, "style_profile": {}}
+
+
+def save_pack_manifest(pack_dir: str, pack_name: str, chars: Dict[str, List[str]], style_profile: Optional[Dict[str, Any]] = None):
+    os.makedirs(pack_dir, exist_ok=True)
+    variants_total = sum(len(v) for v in chars.values())
+    payload = {
+        "name": pack_name,
+        "count": len(chars),
+        "variants_total": variants_total,
+        "chars": chars,
+        "style_profile": style_profile or {},
+    }
+    with open(os.path.join(pack_dir, "manifest.json"), "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, indent=2)
+    _CUSTOM_BANK_CACHE.pop(pack_name, None)
+
+
 def generate_collection_template_images() -> List[Image.Image]:
-    """生成 2 页 A4 个人高频字真迹采集模板图（带四角定位黑块与浅灰提示字）。"""
+    """生成 2 页 A4 个人高频字真迹采集模板图。"""
     guide_font_path = FONT_PRESETS["wenkai"] if os.path.exists(FONT_PRESETS["wenkai"]) else FONT_PRESETS["yozai"]
     title_font = ImageFont.truetype(guide_font_path, 38)
     sub_font = ImageFont.truetype(guide_font_path, 22)
@@ -67,18 +115,15 @@ def generate_collection_template_images() -> List[Image.Image]:
         img = Image.new("RGB", (PAGE_WIDTH, PAGE_HEIGHT), (255, 255, 255))
         draw = ImageDraw.Draw(img)
 
-        # 页眉说明
         title = f"Handify 个人真迹高频字采集表（第 {page_no} / 2 页）"
         sub = "请用 0.5mm 黑色中性笔在每个格子中间区域自然书写（避开左上角浅灰提示字），写完拍照或扫描上传即可融合。"
         draw.text((120, 74), title, font=title_font, fill=(20, 24, 30))
         draw.text((120, 128), sub, font=sub_font, fill=(100, 106, 118))
 
-        # 四角黑色定位靶标（用于拍照上传时自动透视拉正）
         half = MARKER_SIZE // 2
         for cx, cy in corners:
             draw.rectangle([cx - half, cy - half, cx + half, cy + half], fill=(15, 15, 15))
 
-        # 绘制 9×10 浅蓝色采集网格（浅蓝网格在提取黑笔时易于滤除）
         grid_w = GRID_COLS * CELL_W
         grid_h = GRID_ROWS * CELL_H
         for r in range(GRID_ROWS + 1):
@@ -88,15 +133,12 @@ def generate_collection_template_images() -> List[Image.Image]:
             x = GRID_LEFT + c * CELL_W
             draw.line([(x, GRID_TOP), (x, GRID_TOP + grid_h)], fill=(150, 188, 232), width=2)
 
-        # 填充每格左上角浅灰参考字 + 中心淡十字辅助线
         for idx, ch in enumerate(chars):
             r, c = divmod(idx, GRID_COLS)
             x0 = GRID_LEFT + c * CELL_W
             y0 = GRID_TOP + r * CELL_H
-            # 淡灰中心辅助虚线感
             draw.line([(x0 + 18, y0 + CELL_H // 2 + 12), (x0 + CELL_W - 18, y0 + CELL_H // 2 + 12)], fill=(235, 240, 246), width=1)
             draw.line([(x0 + CELL_W // 2, y0 + 36), (x0 + CELL_W // 2, y0 + CELL_H - 14)], fill=(235, 240, 246), width=1)
-            # 左上角浅灰提示字符
             draw.text((x0 + 8, y0 + 5), ch, font=hint_font, fill=(176, 184, 196))
 
         pages.append(img)
@@ -104,7 +146,6 @@ def generate_collection_template_images() -> List[Image.Image]:
 
 
 def generate_collection_template_pdf_bytes() -> bytes:
-    """导出 2 页 A4 真迹采集模板 PDF 字节流。"""
     pages = generate_collection_template_images()
     buf = io.BytesIO()
     pages[0].save(buf, format="PDF", save_all=True, append_images=pages[1:], resolution=200.0)
@@ -112,7 +153,6 @@ def generate_collection_template_pdf_bytes() -> bytes:
 
 
 def _warp_template_if_needed(img: Image.Image) -> Image.Image:
-    """若检测到四角黑色定位靶标则做透视拉正，否则按比例缩放到标准模板尺寸。"""
     resized_fallback = img.convert("RGB").resize((PAGE_WIDTH, PAGE_HEIGHT), Image.Resampling.LANCZOS)
     try:
         import cv2
@@ -125,7 +165,6 @@ def _warp_template_if_needed(img: Image.Image) -> Image.Image:
     _, bw = cv2.threshold(gray, 95, 255, cv2.THRESH_BINARY_INV)
     contours, _ = cv2.findContours(bw, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
 
-    # 在图像四个象限寻找面积匹配的近似正方形黑块
     quad_targets = [(0, 0), (w, 0), (w, h), (0, h)]
     found_pts: List[Optional[Tuple[float, float]]] = [None, None, None, None]
     min_area = (w * h) * 0.00012
@@ -138,17 +177,14 @@ def _warp_template_if_needed(img: Image.Image) -> Image.Image:
             continue
         x, y, cw, ch = cv2.boundingRect(cnt)
         ratio = cw / max(1, ch)
-        if 0.65 <= ratio <= 1.45:
-            fill = area / max(1, cw * ch)
-            if fill >= 0.68:
-                candidates.append((x + cw * 0.5, y + ch * 0.5))
+        if 0.65 <= ratio <= 1.45 and (area / max(1, cw * ch)) >= 0.68:
+            candidates.append((x + cw * 0.5, y + ch * 0.5))
 
     if len(candidates) < 4:
         return resized_fallback
 
     for qi, (qx, qy) in enumerate(quad_targets):
-        best = min(candidates, key=lambda p: (p[0] - qx) ** 2 + (p[1] - qy) ** 2)
-        found_pts[qi] = best
+        found_pts[qi] = min(candidates, key=lambda p: (p[0] - qx) ** 2 + (p[1] - qy) ** 2)
 
     if any(p is None for p in found_pts):
         return resized_fallback
@@ -163,10 +199,8 @@ def _warp_template_if_needed(img: Image.Image) -> Image.Image:
 def ingest_filled_template(
     image_bytes: bytes, pack_name: str, page_no: int = 1
 ) -> Dict[str, object]:
-    """解析用户手写填写后的采集表图片，自动裁切提取每个字的透明墨迹掩码并入库。"""
-    safe_pack = "".join(c for c in pack_name.strip() if c.isalnum() or c in ("_", "-", " ") or "\u4e00" <= c <= "\u9fff").strip()
-    if not safe_pack:
-        safe_pack = "我的真迹"
+    """解析用户填写的标准 180 格采集表图片并入库。"""
+    safe_pack = sanitize_pack_name(pack_name)
     chars = TEMPLATE_PAGES.get(page_no, PAGE1_CHARS)
 
     with Image.open(io.BytesIO(image_bytes)) as src_im:
@@ -176,19 +210,12 @@ def ingest_filled_template(
     out_dir = os.path.join(CUSTOM_GLYPH_DIR, safe_pack)
     os.makedirs(out_dir, exist_ok=True)
 
-    manifest_path = os.path.join(out_dir, "manifest.json")
-    manifest: Dict[str, str] = {}
-    if os.path.exists(manifest_path):
-        try:
-            with open(manifest_path, "r", encoding="utf-8") as f:
-                manifest = json.load(f).get("chars", {})
-        except Exception:
-            manifest = {}
+    manifest = load_pack_manifest(out_dir)
+    char_map: Dict[str, List[str]] = manifest["chars"]
 
     extracted = 0
     for idx, ch in enumerate(chars):
         r, c = divmod(idx, GRID_COLS)
-        # 裁切避开格边框与左上角提示字区域（顶部留出 38px 跳过提示字）
         x0 = GRID_LEFT + c * CELL_W + 14
         x1 = GRID_LEFT + (c + 1) * CELL_W - 14
         y0 = GRID_TOP + r * CELL_H + 40
@@ -197,9 +224,7 @@ def ingest_filled_template(
         if cell.size == 0:
             continue
 
-        # 仅保留深色笔迹（抑制浅蓝色网格与浅灰十字线）
         gray = 0.299 * cell[:, :, 0] + 0.587 * cell[:, :, 1] + 0.114 * cell[:, :, 2]
-        # 局部自适应阈值：兼容手机拍照轻微阴影
         bg_level = float(np.percentile(gray, 90))
         norm = gray / max(120.0, bg_level)
         ink_alpha = np.clip((0.82 - norm) / 0.45, 0.0, 1.0)
@@ -207,7 +232,6 @@ def ingest_filled_template(
 
         ys, xs = np.where(ink_alpha > 0.22)
         if len(xs) < 18:
-            # 空白未填写的格子自动跳过
             continue
 
         pad = 6
@@ -217,55 +241,51 @@ def ingest_filled_template(
         by1 = min(cell.shape[0], int(ys.max()) + pad + 1)
         cropped = (ink_alpha[by0:by1, bx0:bx1] * 255.0).astype(np.uint8)
 
-        fname = f"u{ord(ch):04x}.png"
+        fname = f"u{ord(ch):04x}_tpl.png"
         Image.fromarray(cropped, mode="L").save(os.path.join(out_dir, fname))
-        manifest[ch] = fname
+        variants = char_map.get(ch, [])
+        if fname not in variants:
+            variants.insert(0, fname)
+        char_map[ch] = variants[:MAX_VARIANTS_PER_CHAR]
         extracted += 1
 
-    with open(manifest_path, "w", encoding="utf-8") as f:
-        json.dump({"name": safe_pack, "count": len(manifest), "chars": manifest}, f, ensure_ascii=False, indent=2)
-
-    # 清除加载缓存，确保下次渲染立即生效
-    _CUSTOM_BANK_CACHE.pop(safe_pack, None)
-
+    save_pack_manifest(out_dir, safe_pack, char_map, manifest.get("style_profile"))
     return {
         "ok": True,
         "pack_name": safe_pack,
         "page_no": page_no,
         "extracted_this_page": extracted,
-        "total_chars": len(manifest),
+        "total_chars": len(char_map),
+        "variants_total": sum(len(v) for v in char_map.values()),
     }
 
 
 class CustomGlyphBank:
-    """个人高频真迹字形掩码库（支持自由换墨色与拟人微扰）。"""
+    """个人高频真迹多变体字形掩码库（同字随机轮换变体，支持任意墨色与微扰）。"""
 
     def __init__(self, pack_name: str):
         self.pack_name = pack_name
         self.pack_dir = os.path.join(CUSTOM_GLYPH_DIR, pack_name)
-        self._files: Dict[str, str] = {}
+        manifest = load_pack_manifest(self.pack_dir)
+        self._files: Dict[str, List[str]] = manifest.get("chars", {})
+        self.style_profile: Dict[str, Any] = manifest.get("style_profile", {})
         self._masks: Dict[str, Image.Image] = {}
-        manifest_path = os.path.join(self.pack_dir, "manifest.json")
-        if os.path.exists(manifest_path):
-            try:
-                with open(manifest_path, "r", encoding="utf-8") as f:
-                    self._files = json.load(f).get("chars", {})
-            except Exception:
-                self._files = {}
 
     def has_char(self, ch: str) -> bool:
-        return ch in self._files
+        return ch in self._files and len(self._files[ch]) > 0
 
-    def get_mask(self, ch: str) -> Optional[Image.Image]:
-        if ch not in self._files:
+    def get_mask(self, ch: str, py_rng: Optional[random.Random] = None) -> Optional[Image.Image]:
+        variants = self._files.get(ch)
+        if not variants:
             return None
-        if ch not in self._masks:
-            p = os.path.join(self.pack_dir, self._files[ch])
+        fname = variants[0] if (len(variants) == 1 or py_rng is None) else py_rng.choice(variants)
+        if fname not in self._masks:
+            p = os.path.join(self.pack_dir, fname)
             if not os.path.exists(p):
                 return None
             with Image.open(p) as im:
-                self._masks[ch] = im.convert("L").copy()
-        return self._masks[ch]
+                self._masks[fname] = im.convert("L").copy()
+        return self._masks[fname]
 
 
 _CUSTOM_BANK_CACHE: Dict[str, CustomGlyphBank] = {}
@@ -284,18 +304,22 @@ def get_custom_glyph_bank(pack_name: str) -> Optional[CustomGlyphBank]:
 
 
 def list_custom_glyph_sets() -> List[Dict[str, object]]:
-    """列出 assets/custom_glyphs/ 下全部已入库的个人真迹字形包。"""
+    """列出 assets/custom_glyphs/ 下全部已入库的个人真迹字形包及绑定风格。"""
     if not os.path.isdir(CUSTOM_GLYPH_DIR):
         return []
     result: List[Dict[str, object]] = []
     for name in sorted(os.listdir(CUSTOM_GLYPH_DIR)):
-        mp = os.path.join(CUSTOM_GLYPH_DIR, name, "manifest.json")
-        if not os.path.isfile(mp):
+        pack_dir = os.path.join(CUSTOM_GLYPH_DIR, name)
+        if not os.path.isfile(os.path.join(pack_dir, "manifest.json")):
             continue
-        try:
-            with open(mp, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            result.append({"name": name, "count": int(data.get("count", len(data.get("chars", {}))))})
-        except Exception:
-            continue
+        data = load_pack_manifest(pack_dir)
+        chars = data.get("chars", {})
+        result.append(
+            {
+                "name": name,
+                "count": len(chars),
+                "variants_total": sum(len(v) for v in chars.values()),
+                "style_profile": data.get("style_profile", {}),
+            }
+        )
     return result

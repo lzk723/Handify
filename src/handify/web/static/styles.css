@@ -456,10 +456,30 @@ html, body {
   flex-shrink: 0;
 }
 
-.preview-nav, .preview-tools, .zoom-group {
+.preview-nav, .preview-tools, .zoom-group, .tool-switcher {
   display: flex;
   align-items: center;
   gap: 5px;
+}
+
+.tool-switcher {
+  background: var(--bg-subtle);
+  padding: 2px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  gap: 2px;
+}
+
+.tool-switcher .btn-mini {
+  border-color: transparent;
+  background: transparent;
+}
+
+.tool-switcher .btn-mini.active {
+  background: var(--bg-surface);
+  border-color: var(--accent);
+  color: var(--accent);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
 }
 
 .btn-icon {
@@ -536,6 +556,21 @@ html, body {
   width: 100%;
   height: auto;
   user-select: none;
+  pointer-events: none;
+}
+
+/* 自由描选单字 Canvas 画笔层 */
+.brush-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 12;
+  cursor: text;
+  user-select: none;
+}
+
+.brush-canvas.disabled {
   pointer-events: none;
 }
 
@@ -968,6 +1003,42 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+}
+
+.modal-tabs {
+  display: flex;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-subtle);
+  padding: 0 14px;
+  gap: 6px;
+}
+
+.modal-tab {
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  padding: 10px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.modal-tab.active {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+  font-weight: 700;
+}
+
+.learn-report {
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: #fff;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-main);
 }
 
 .modal-title {

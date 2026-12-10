@@ -4,5 +4,6 @@ __pycache__/
 output/
 tmp/
 history/
+assets/custom_glyphs/
 .DS_Store
 Thumbs.db
