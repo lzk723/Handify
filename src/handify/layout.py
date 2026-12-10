@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Token 递归度量与中文避头尾自动折行排版。"""
+"""Token 递归度量与中文避头尾自动折行排版（支持复杂矩阵、方程组、积分上下限与自适应括号）。"""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ def measure_token(
             w = adv * 0.82
         elif tok.text in "=≈+−×≤≥→⇒⇔∝≠≡≅":
             w = adv + 4.5
-        elif tok.text.isascii() or tok.text in "·°′²³αβγδεζηθλμπρσφχψωΓΔΘΛΠΦΨΩ∂∇∫∬∮∑∏∞∠⊥∥△∈∉⊂⊆∪∩∀∃":
+        elif tok.text.isascii() or tok.text in "·°′²³αβγδεζηθλμπρσφχψωΓΔΘΛΠΦΨΩ∂∇∫∬∮∑∏∞∠⊥∥△∈∉⊂⊆∪∩∀∃⋮⋱":
             w = adv + 2.4
         else:
             w = adv + word_spacing
@@ -57,6 +57,91 @@ def measure_token(
         iw, ia, id_ = measure_tokens(tok.children or [], font_mgr, base_size, aspect_x, -0.4)
         hook_w = base_size * 0.46 * tok.scale
         return hook_w + iw + 10.0, ia + 10.0, id_ + 3.0
+
+    if tok.kind == "bigop":
+        op = tok.text or "∫"
+        lw, la, ld = measure_tokens(tok.lower or [], font_mgr, base_size, aspect_x, -0.4) if tok.lower else (0.0, 0.0, 0.0)
+        uw, ua, ud = measure_tokens(tok.upper or [], font_mgr, base_size, aspect_x, -0.4) if tok.upper else (0.0, 0.0, 0.0)
+
+        if op == "lim":
+            op_sz = max(14, int(round(base_size * tok.scale * 0.96)))
+            fnt, _ = font_mgr.get_font("m", op_sz)
+            op_w = fnt.getlength("lim") * aspect_x + 6.0
+            total_w = max(op_w, lw) + 8.0
+            asc = op_sz * 0.80
+            desc = (op_sz * 0.22) + (la + ld + 4.0 if tok.lower else 0.0)
+            return total_w, asc, desc
+
+        if op in ("∑", "∏"):
+            op_sz = max(18, int(round(base_size * tok.scale * 1.38)))
+            fnt, _ = font_mgr.get_font(op, op_sz)
+            op_w = fnt.getlength(op) * aspect_x + 6.0
+            total_w = max(op_w, lw, uw) + 10.0
+            asc = op_sz * 0.72 + (ua + ud + 5.0 if tok.upper else 0.0)
+            desc = op_sz * 0.28 + (la + ld + 5.0 if tok.lower else 0.0)
+            return total_w, asc, desc
+
+        # 积分算子 ∫ / ∬ / ∮：右侧优雅上下限
+        op_sz = max(20, int(round(base_size * tok.scale * 1.50)))
+        fnt, _ = font_mgr.get_font(op[0], op_sz)
+        op_w = fnt.getlength(op) * aspect_x + 4.0
+        bound_w = max(lw, uw)
+        total_w = op_w + (bound_w + 4.0 if bound_w > 0 else 0.0) + 6.0
+        asc = max(op_sz * 0.82, op_sz * 0.62 + (ua if tok.upper else 0.0)) + 4.0
+        desc = max(op_sz * 0.36, op_sz * 0.25 + (ld + la * 0.65 if tok.lower else 0.0)) + 4.0
+        return total_w, asc, desc
+
+    if tok.kind == "delim":
+        iw, ia, id_ = measure_tokens(tok.children or [], font_mgr, base_size, aspect_x, -0.4)
+        ld_w = (base_size * 0.36 * tok.scale) if (tok.left_delim and tok.left_delim != ".") else 0.0
+        rd_w = (base_size * 0.36 * tok.scale) if (tok.right_delim and tok.right_delim != ".") else 0.0
+        pad_v = 5.0 if (ia + id_ > base_size * 1.25 * tok.scale) else 1.0
+        return ld_w + iw + rd_w + 4.0, ia + pad_v, id_ + pad_v
+
+    if tok.kind == "cases":
+        c_rows = tok.cases_rows or []
+        if not c_rows:
+            return base_size * 0.6, base_size * 0.75, base_size * 0.22
+        max_lw, max_rw = 0.0, 0.0
+        total_h = 0.0
+        has_right = False
+        for ltoks, rtoks in c_rows:
+            lw, la, ld = measure_tokens(ltoks, font_mgr, base_size, aspect_x, -0.4)
+            rw, ra, rd = measure_tokens(rtoks, font_mgr, base_size, aspect_x, -0.4) if rtoks else (0.0, 0.0, 0.0)
+            if rtoks:
+                has_right = True
+            max_lw = max(max_lw, lw)
+            max_rw = max(max_rw, rw)
+            total_h += max(base_size * 1.08 * tok.scale, max(la, ra) + max(ld, rd) + 12.0)
+        brace_w = base_size * 0.50 * tok.scale
+        col_gap = (base_size * 0.68 * tok.scale) if has_right else 0.0
+        axis_off = base_size * 0.28 * tok.scale
+        asc = total_h * 0.5 + axis_off + 5.0
+        desc = max(base_size * 0.22, total_h * 0.5 - axis_off + 5.0)
+        return brace_w + max_lw + col_gap + max_rw + 10.0, asc, desc
+
+    if tok.kind == "matrix":
+        m_rows = tok.matrix_rows or []
+        if not m_rows:
+            return base_size * 0.8, base_size * 0.75, base_size * 0.22
+        ncols = max((len(r) for r in m_rows), default=0)
+        col_ws = [base_size * 0.55] * ncols
+        total_h = 0.0
+        for row in m_rows:
+            ra_max, rd_max = base_size * 0.62, base_size * 0.18
+            for ci, cell_toks in enumerate(row):
+                cw, ca, cd = measure_tokens(cell_toks, font_mgr, base_size, aspect_x, -0.4)
+                col_ws[ci] = max(col_ws[ci], cw)
+                ra_max = max(ra_max, ca)
+                rd_max = max(rd_max, cd)
+            total_h += max(base_size * 1.02 * tok.scale, ra_max + rd_max + 12.0)
+        col_gap = base_size * 0.58 * tok.scale
+        bw = 0.0 if tok.matrix_bracket == "n" else base_size * 0.42 * tok.scale
+        inner_w = sum(col_ws) + col_gap * max(0, ncols - 1)
+        axis_off = base_size * 0.28 * tok.scale
+        asc = total_h * 0.5 + axis_off + 6.0
+        desc = max(base_size * 0.22, total_h * 0.5 - axis_off + 6.0)
+        return bw * 2 + inner_w + 14.0, asc, desc
 
     return 0.0, base_size * 0.75, base_size * 0.20
 

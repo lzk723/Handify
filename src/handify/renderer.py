@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""手写逐字光栅化、手绘矢量图形、分页规划与单页/全量渲染管线。"""
+"""手写逐字光栅化、复杂数学结构手绘、SVG/位图转手绘线稿与分页渲染管线。"""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from .config import INK_CHARCOAL, PAGE_HEIGHT, PAGE_WIDTH, RenderConfig
 from .fonts import FontManager
@@ -58,6 +58,15 @@ class SvgOp:
     x_left: float
     y_top: float
     target_width: float
+
+
+@dataclass
+class ImageOp:
+    image_path: str
+    x_left: float
+    y_top: float
+    target_width: float
+    target_height: float
 
 
 @dataclass
@@ -235,6 +244,94 @@ def draw_hand_arrow(
     draw.line([p1, tip, p2], fill=color_rgba, width=max(2, int(round(width))), joint="curve")
 
 
+def draw_hand_delimiter(
+    draw: ImageDraw.ImageDraw,
+    kind: str,
+    x_left: float,
+    top_y: float,
+    bot_y: float,
+    width_box: float,
+    color_rgba: Tuple[int, int, int, int],
+    stroke_w: float,
+    py_rng: random.Random,
+    chaos: float = 1.0,
+):
+    """绘制自适应高度的手写大型括号：() / [] / || / {}。"""
+    if not kind or kind == ".":
+        return
+    h = max(18.0, bot_y - top_y)
+    mid_y = (top_y + bot_y) * 0.5
+    wb = 0.35 * chaos
+
+    if kind == "|":
+        cx = x_left + width_box * 0.5
+        draw_wobbly_line(draw, (cx, top_y), (cx, bot_y), color_rgba, stroke_w, py_rng, wobble=wb)
+        return
+
+    if kind == "[":
+        x_spine = x_left + width_box * 0.36
+        x_tip = x_left + width_box * 0.92
+        draw_wobbly_line(draw, (x_tip, top_y), (x_spine, top_y), color_rgba, stroke_w, py_rng, wobble=wb * 0.6)
+        draw_wobbly_line(draw, (x_spine, top_y), (x_spine, bot_y), color_rgba, stroke_w, py_rng, wobble=wb)
+        draw_wobbly_line(draw, (x_spine, bot_y), (x_tip, bot_y), color_rgba, stroke_w, py_rng, wobble=wb * 0.6)
+        return
+
+    if kind == "]":
+        x_spine = x_left + width_box * 0.64
+        x_tip = x_left + width_box * 0.08
+        draw_wobbly_line(draw, (x_tip, top_y), (x_spine, top_y), color_rgba, stroke_w, py_rng, wobble=wb * 0.6)
+        draw_wobbly_line(draw, (x_spine, top_y), (x_spine, bot_y), color_rgba, stroke_w, py_rng, wobble=wb)
+        draw_wobbly_line(draw, (x_spine, bot_y), (x_tip, bot_y), color_rgba, stroke_w, py_rng, wobble=wb * 0.6)
+        return
+
+    if kind in ("(", ")"):
+        is_left = kind == "("
+        x_end = x_left + (width_box * 0.85 if is_left else width_box * 0.15)
+        x_ctrl = x_left + (width_box * 0.06 if is_left else width_box * 0.94)
+        pts: List[Tuple[float, float]] = []
+        steps = max(14, int(h / 7.0))
+        for s in range(steps + 1):
+            t = s / steps
+            omt = 1.0 - t
+            px = omt * omt * x_end + 2 * omt * t * x_ctrl + t * t * x_end
+            py = top_y + h * t
+            pts.append((px, py))
+        draw_wobbly_polyline(draw, pts, color_rgba, stroke_w, py_rng, wobble=wb * 0.65)
+        return
+
+    if kind in ("{", "}"):
+        is_left = kind == "{"
+        x_tip = x_left + (width_box * 0.92 if is_left else width_box * 0.08)
+        x_mid = x_left + width_box * 0.50
+        x_cusp = x_left + (width_box * 0.10 if is_left else width_box * 0.90)
+        # 上半段弧线 -> 尖端 -> 下半段弧线
+        top_pts: List[Tuple[float, float]] = []
+        bot_pts: List[Tuple[float, float]] = []
+        half_steps = max(10, int(h / 12.0))
+        # 上半段（Cubic Bezier 近似优雅手写大括号）
+        p0 = (x_tip, top_y)
+        p1 = (x_mid, top_y + h * 0.02)
+        p2 = (x_mid, mid_y - h * 0.06)
+        p3 = (x_cusp, mid_y)
+        for s in range(half_steps + 1):
+            t = s / half_steps
+            omt = 1.0 - t
+            px = omt**3 * p0[0] + 3 * omt**2 * t * p1[0] + 3 * omt * t**2 * p2[0] + t**3 * p3[0]
+            py = omt**3 * p0[1] + 3 * omt**2 * t * p1[1] + 3 * omt * t**2 * p2[1] + t**3 * p3[1]
+            top_pts.append((px, py))
+        q0 = (x_cusp, mid_y)
+        q1 = (x_mid, mid_y + h * 0.06)
+        q2 = (x_mid, bot_y - h * 0.02)
+        q3 = (x_tip, bot_y)
+        for s in range(half_steps + 1):
+            t = s / half_steps
+            omt = 1.0 - t
+            px = omt**3 * q0[0] + 3 * omt**2 * t * q1[0] + 3 * omt * t**2 * q2[0] + t**3 * q3[0]
+            py = omt**3 * q0[1] + 3 * omt**2 * t * q1[1] + 3 * omt * t**2 * q2[1] + t**3 * q3[1]
+            bot_pts.append((px, py))
+        draw_wobbly_polyline(draw, top_pts + bot_pts[1:], color_rgba, stroke_w, py_rng, wobble=wb * 0.55)
+
+
 def draw_token_list(
     ink_layer: Image.Image,
     tokens: List[Token],
@@ -260,10 +357,27 @@ def draw_token_list(
     cur_x = x_start
     alpha_scale = float(np.clip(0.98 * ink_density, 0.70, 1.0))
     stroke_alpha = int(np.clip(244 * ink_density, 185, 255))
+    stroke_rgba = (ink_rgb[0], ink_rgb[1], ink_rgb[2], stroke_alpha)
 
     def local_y(x_pos: float) -> float:
         prog = (x_pos - x_start) / max(1.0, usable_width)
         return baseline_y + line_slope * (x_pos - x_start) + wave_amp * math.sin(wave_phase + prog * wave_freq * math.pi)
+
+    def paste_glyph_at(ch_text: str, eff_sz: int, cx: float, by_pos: float, y_extra: float = 0.0) -> float:
+        fnt, _ = font_mgr.get_font(ch_text, eff_sz)
+        angle = py_rng.gauss(-0.25 * chaos, 0.55 * chaos)
+        shear = py_rng.gauss(0.008 * chaos, 0.006 * chaos)
+        patch, bbox, adv = render_glyph_patch(ch_text, fnt, ink_rgb, aspect_x, angle, shear, alpha_scale, chaos, py_rng)
+        glyph_h = max(1, bbox[3] - bbox[1])
+        pad_est = (patch.height - glyph_h) * 0.5
+        draw_y = by_pos - glyph_h - pad_est + y_extra + py_rng.gauss(0.0, char_y_sigma * 0.6)
+        draw_x = cx + adv * 0.5 - patch.width * 0.5 + py_rng.gauss(0.0, 0.45 * chaos)
+        px, py = int(round(draw_x)), int(round(draw_y))
+        if -patch.width < px < W and -patch.height < py < H:
+            crop = patch.crop((max(0, -px), max(0, -py), min(patch.width, W - px), min(patch.height, H - py)))
+            if crop.width > 0 and crop.height > 0:
+                ink_layer.alpha_composite(crop, (max(0, px), max(0, py)))
+        return adv
 
     for tok in tokens:
         by = local_y(cur_x)
@@ -278,26 +392,26 @@ def draw_token_list(
                 py_rng, char_y_sigma=0.45 * chaos, ink_rgb=ink_rgb, ink_density=ink_density, chaos=chaos,
             )
             cx = (x0 + cur_x) * 0.5 - 1.0
-            ay = by - base_size * 0.70 * tok.scale
-            rgba = (ink_rgb[0], ink_rgb[1], ink_rgb[2], stroke_alpha)
+            has_tall = any(c.kind == "char" and (c.text.isupper() or c.text in "bdfhklt") for c in (tok.children or []))
+            ay = by - base_size * (0.80 if has_tall else 0.68) * tok.scale
             if tok.accent == "dot":
                 r = max(2.2, base_size * 0.055 * tok.scale)
-                d_ink.ellipse([cx - r, ay - r, cx + r, ay + r], fill=rgba)
+                d_ink.ellipse([cx - r, ay - r, cx + r, ay + r], fill=stroke_rgba)
             elif tok.accent == "ddot":
                 r = max(2.0, base_size * 0.05 * tok.scale)
                 gap = max(3.5, base_size * 0.11 * tok.scale)
-                d_ink.ellipse([cx - gap - r, ay - r, cx - gap + r, ay + r], fill=rgba)
-                d_ink.ellipse([cx + gap - r, ay - r, cx + gap + r, ay + r], fill=rgba)
+                d_ink.ellipse([cx - gap - r, ay - r, cx - gap + r, ay + r], fill=stroke_rgba)
+                d_ink.ellipse([cx + gap - r, ay - r, cx + gap + r, ay + r], fill=stroke_rgba)
             elif tok.accent == "bar":
                 hw = max(6.0, (cur_x - x0) * 0.42)
-                draw_wobbly_line(d_ink, (cx - hw, ay), (cx + hw, ay), rgba, 2.4, py_rng, wobble=0.35 * chaos)
+                draw_wobbly_line(d_ink, (cx - hw, ay), (cx + hw, ay), stroke_rgba, 2.4, py_rng, wobble=0.35 * chaos)
             elif tok.accent == "vec":
                 hw = max(7.0, (cur_x - x0) * 0.46)
-                draw_wobbly_line(d_ink, (cx - hw, ay), (cx + hw, ay), rgba, 2.2, py_rng, wobble=0.3 * chaos)
-                draw_hand_arrow(d_ink, (cx + hw, ay), (cx - hw, ay), rgba, 2.0, py_rng, head_len=6.5)
+                draw_wobbly_line(d_ink, (cx - hw, ay), (cx + hw, ay), stroke_rgba, 2.2, py_rng, wobble=0.3 * chaos)
+                draw_hand_arrow(d_ink, (cx + hw, ay), (cx - hw, ay), stroke_rgba, 2.0, py_rng, head_len=6.5)
             elif tok.accent == "hat":
                 hw = max(5.5, (cur_x - x0) * 0.36)
-                d_ink.line([(cx - hw, ay + 2.5), (cx, ay - 3.5), (cx + hw, ay + 2.5)], fill=rgba, width=2, joint="curve")
+                d_ink.line([(cx - hw, ay + 2.5), (cx, ay - 3.5), (cx + hw, ay + 2.5)], fill=stroke_rgba, width=2, joint="curve")
             cur_x += 1.0
             continue
 
@@ -327,7 +441,7 @@ def draw_token_list(
                 d_ink,
                 (fx0, bar_y + py_rng.uniform(-0.4, 0.4) * chaos),
                 (fx0 + fw, bar_y + py_rng.uniform(-0.5, 0.4) * chaos),
-                (ink_rgb[0], ink_rgb[1], ink_rgb[2], stroke_alpha),
+                stroke_rgba,
                 2.6,
                 py_rng,
                 wobble=0.4 * chaos,
@@ -353,9 +467,8 @@ def draw_token_list(
                 (sx0 + hook_w * 0.94, top_y),
                 (sx0 + hook_w + iw + 7.0, top_y + py_rng.uniform(-0.7, 0.7) * chaos),
             ]
-            rgba = (ink_rgb[0], ink_rgb[1], ink_rgb[2], stroke_alpha)
             for k in range(len(rpts) - 1):
-                draw_wobbly_line(d_ink, rpts[k], rpts[k + 1], rgba, 2.8, py_rng, wobble=0.45 * chaos)
+                draw_wobbly_line(d_ink, rpts[k], rpts[k + 1], stroke_rgba, 2.8, py_rng, wobble=0.45 * chaos)
             draw_token_list(
                 ink_layer, inner_t, sx0 + hook_w + 2.0, by,
                 font_mgr, base_size, aspect_x, -0.4, py_rng,
@@ -364,6 +477,196 @@ def draw_token_list(
             cur_x = sx0 + hook_w + iw + 11.0
             continue
 
+        if tok.kind == "bigop":
+            op = tok.text or "∫"
+            low_t, up_t = tok.lower or [], tok.upper or []
+            lw, la, ld = measure_tokens(low_t, font_mgr, base_size, aspect_x, -0.4) if low_t else (0.0, 0.0, 0.0)
+            uw, ua, ud = measure_tokens(up_t, font_mgr, base_size, aspect_x, -0.4) if up_t else (0.0, 0.0, 0.0)
+
+            if op == "lim":
+                op_sz = max(14, int(round(base_size * tok.scale * 0.96)))
+                fnt, _ = font_mgr.get_font("m", op_sz)
+                op_w = fnt.getlength("lim") * aspect_x + 6.0
+                box_w = max(op_w, lw) + 4.0
+                # 居中绘制 lim
+                ox = cur_x + (box_w - op_w) * 0.5 + 2.0
+                for ch in "lim":
+                    ox += paste_glyph_at(ch, op_sz, ox, by) + 1.5
+                if low_t:
+                    draw_token_list(
+                        ink_layer, low_t, cur_x + (box_w - lw) * 0.5 + 2.0, by + la + 6.0,
+                        font_mgr, base_size, aspect_x, -0.4, py_rng,
+                        char_y_sigma=0.35 * chaos, ink_rgb=ink_rgb, ink_density=ink_density, chaos=chaos,
+                    )
+                cur_x += box_w + 6.0
+                continue
+
+            if op in ("∑", "∏"):
+                op_sz = max(18, int(round(base_size * tok.scale * 1.38)))
+                fnt, _ = font_mgr.get_font(op, op_sz)
+                op_w = fnt.getlength(op) * aspect_x + 6.0
+                box_w = max(op_w, lw, uw) + 6.0
+                paste_glyph_at(op, op_sz, cur_x + (box_w - op_w) * 0.5 + 2.0, by + op_sz * 0.14)
+                if up_t:
+                    draw_token_list(
+                        ink_layer, up_t, cur_x + (box_w - uw) * 0.5 + 2.0, by - op_sz * 0.68 - ud - 2.0,
+                        font_mgr, base_size, aspect_x, -0.4, py_rng,
+                        char_y_sigma=0.35 * chaos, ink_rgb=ink_rgb, ink_density=ink_density, chaos=chaos,
+                    )
+                if low_t:
+                    draw_token_list(
+                        ink_layer, low_t, cur_x + (box_w - lw) * 0.5 + 2.0, by + op_sz * 0.24 + la + 2.0,
+                        font_mgr, base_size, aspect_x, -0.4, py_rng,
+                        char_y_sigma=0.35 * chaos, ink_rgb=ink_rgb, ink_density=ink_density, chaos=chaos,
+                    )
+                cur_x += box_w + 6.0
+                continue
+
+            # 积分算子 ∫ / ∬ / ∮
+            op_sz = max(20, int(round(base_size * tok.scale * 1.50)))
+            fnt, _ = font_mgr.get_font(op[0], op_sz)
+            op_w = fnt.getlength(op) * aspect_x + 4.0
+            paste_glyph_at(op, op_sz, cur_x + 2.0, by + op_sz * 0.16)
+            bx = cur_x + op_w + 2.0
+            if up_t:
+                draw_token_list(
+                    ink_layer, up_t, bx + 2.0, by - op_sz * 0.52,
+                    font_mgr, base_size, aspect_x, -0.4, py_rng,
+                    char_y_sigma=0.35 * chaos, ink_rgb=ink_rgb, ink_density=ink_density, chaos=chaos,
+                )
+            if low_t:
+                draw_token_list(
+                    ink_layer, low_t, bx - 1.0, by + op_sz * 0.34,
+                    font_mgr, base_size, aspect_x, -0.4, py_rng,
+                    char_y_sigma=0.35 * chaos, ink_rgb=ink_rgb, ink_density=ink_density, chaos=chaos,
+                )
+            bound_w = max(lw, uw)
+            cur_x += op_w + (bound_w + 4.0 if bound_w > 0 else 0.0) + 6.0
+            continue
+
+        if tok.kind == "delim":
+            inner_t = tok.children or []
+            iw, ia, id_ = measure_tokens(inner_t, font_mgr, base_size, aspect_x, -0.4)
+            ld_w = (base_size * 0.36 * tok.scale) if (tok.left_delim and tok.left_delim != ".") else 0.0
+            rd_w = (base_size * 0.36 * tok.scale) if (tok.right_delim and tok.right_delim != ".") else 0.0
+            pad_v = 4.0 if (ia + id_ > base_size * 1.25 * tok.scale) else 1.0
+            top_y = by - ia - pad_v
+            bot_y = by + id_ + pad_v
+            if ld_w > 0:
+                draw_hand_delimiter(d_ink, tok.left_delim, cur_x + 1.0, top_y, bot_y, ld_w, stroke_rgba, 2.5, py_rng, chaos)
+            inner_x = cur_x + ld_w + 2.0
+            draw_token_list(
+                ink_layer, inner_t, inner_x, by, font_mgr, base_size, aspect_x, -0.4, py_rng,
+                char_y_sigma=0.42 * chaos, ink_rgb=ink_rgb, ink_density=ink_density, chaos=chaos,
+            )
+            if rd_w > 0:
+                draw_hand_delimiter(d_ink, tok.right_delim, inner_x + iw + 1.0, top_y, bot_y, rd_w, stroke_rgba, 2.5, py_rng, chaos)
+            cur_x += ld_w + iw + rd_w + 4.0
+            continue
+
+        if tok.kind == "cases":
+            c_rows = tok.cases_rows or []
+            if not c_rows:
+                continue
+            row_metrics = []
+            max_lw, max_rw, total_h = 0.0, 0.0, 0.0
+            has_right = False
+            for ltoks, rtoks in c_rows:
+                lw, la, ld = measure_tokens(ltoks, font_mgr, base_size, aspect_x, -0.4)
+                rw, ra, rd = measure_tokens(rtoks, font_mgr, base_size, aspect_x, -0.4) if rtoks else (0.0, 0.0, 0.0)
+                if rtoks:
+                    has_right = True
+                rh = max(base_size * 1.08 * tok.scale, max(la, ra) + max(ld, rd) + 12.0)
+                row_metrics.append((ltoks, rtoks, max(la, ra), max(ld, rd), rh))
+                max_lw = max(max_lw, lw)
+                max_rw = max(max_rw, rw)
+                total_h += rh
+
+            brace_w = base_size * 0.50 * tok.scale
+            col_gap = (base_size * 0.68 * tok.scale) if has_right else 0.0
+            axis_y = by - base_size * 0.28 * tok.scale
+            top_y = axis_y - total_h * 0.5
+            bot_y = axis_y + total_h * 0.5
+            draw_hand_delimiter(d_ink, "{", cur_x + 2.0, top_y, bot_y, brace_w, stroke_rgba, 2.7, py_rng, chaos)
+
+            ry = top_y
+            lx0 = cur_x + brace_w + 6.0
+            rx0 = lx0 + max_lw + col_gap
+            for ltoks, rtoks, r_asc, r_desc, rh in row_metrics:
+                extra_pad = (rh - (r_asc + r_desc)) * 0.5
+                r_bl = ry + extra_pad + r_asc
+                draw_token_list(
+                    ink_layer, ltoks, lx0, r_bl, font_mgr, base_size, aspect_x, -0.4, py_rng,
+                    char_y_sigma=0.42 * chaos, ink_rgb=ink_rgb, ink_density=ink_density, chaos=chaos,
+                )
+                if rtoks:
+                    draw_token_list(
+                        ink_layer, rtoks, rx0, r_bl, font_mgr, base_size, aspect_x, -0.4, py_rng,
+                        char_y_sigma=0.42 * chaos, ink_rgb=ink_rgb, ink_density=ink_density, chaos=chaos,
+                    )
+                ry += rh
+            cur_x += brace_w + max_lw + col_gap + max_rw + 10.0
+            continue
+
+        if tok.kind == "matrix":
+            m_rows = tok.matrix_rows or []
+            if not m_rows:
+                continue
+            ncols = max((len(r) for r in m_rows), default=0)
+            col_ws = [base_size * 0.55] * ncols
+            cell_ws: List[List[float]] = []
+            row_specs = []
+            total_h = 0.0
+            for row in m_rows:
+                ra_max, rd_max = base_size * 0.62, base_size * 0.18
+                r_cws = []
+                for ci in range(ncols):
+                    ctoks = row[ci] if ci < len(row) else []
+                    cw, ca, cd = measure_tokens(ctoks, font_mgr, base_size, aspect_x, -0.4)
+                    col_ws[ci] = max(col_ws[ci], cw)
+                    r_cws.append(cw)
+                    ra_max = max(ra_max, ca)
+                    rd_max = max(rd_max, cd)
+                rh = max(base_size * 1.02 * tok.scale, ra_max + rd_max + 12.0)
+                cell_ws.append(r_cws)
+                row_specs.append((ra_max, rd_max, rh))
+                total_h += rh
+
+            col_gap = base_size * 0.58 * tok.scale
+            bmap = {"b": ("[", "]"), "p": ("(", ")"), "v": ("|", "|"), "B": ("{", "}"), "n": (".", ".")}
+            lb, rb = bmap.get(tok.matrix_bracket, ("[", "]"))
+            bw = 0.0 if lb == "." else base_size * 0.42 * tok.scale
+            inner_w = sum(col_ws) + col_gap * max(0, ncols - 1)
+            axis_y = by - base_size * 0.28 * tok.scale
+            top_y = axis_y - total_h * 0.5 - 2.0
+            bot_y = axis_y + total_h * 0.5 + 2.0
+
+            if bw > 0:
+                draw_hand_delimiter(d_ink, lb, cur_x + 2.0, top_y, bot_y, bw, stroke_rgba, 2.7, py_rng, chaos)
+
+            ry = axis_y - total_h * 0.5
+            grid_x0 = cur_x + bw + 7.0
+            for r_i, row in enumerate(m_rows):
+                r_asc, r_desc, rh = row_specs[r_i]
+                r_bl = ry + (rh - (r_asc + r_desc)) * 0.5 + r_asc
+                cx = grid_x0
+                for c_i in range(ncols):
+                    ctoks = row[c_i] if c_i < len(row) else []
+                    cw = cell_ws[r_i][c_i]
+                    draw_token_list(
+                        ink_layer, ctoks, cx + (col_ws[c_i] - cw) * 0.5, r_bl,
+                        font_mgr, base_size, aspect_x, -0.4, py_rng,
+                        char_y_sigma=0.40 * chaos, ink_rgb=ink_rgb, ink_density=ink_density, chaos=chaos,
+                    )
+                    cx += col_ws[c_i] + col_gap
+                ry += rh
+
+            if bw > 0:
+                draw_hand_delimiter(d_ink, rb, grid_x0 + inner_w + 3.0, top_y, bot_y, bw, stroke_rgba, 2.7, py_rng, chaos)
+            cur_x += bw * 2 + inner_w + 14.0
+            continue
+
+        # 普通字符绘制
         ch_scale = 0.86 if tok.text == "×" else (0.94 if tok.text in "−+=" else 1.0)
         size_jitter = float(np.clip(py_rng.gauss(1.0, 0.020 * chaos), 0.92, 1.08))
         eff_size = max(12, int(round(base_size * tok.scale * ch_scale * size_jitter)))
@@ -406,7 +709,7 @@ def draw_token_list(
             cur_x += adv * 0.82 + py_rng.gauss(0, 0.55 * chaos)
         elif tok.text in "=≈+−×≤≥→⇒⇔∝≠≡≅":
             cur_x += adv + 4.5 + py_rng.gauss(0, 0.55 * chaos)
-        elif tok.text.isascii() or tok.text in "·°′²³αβγδεζηθλμπρσφχψωΓΔΘΛΠΦΨΩ∂∇∫∬∮∑∏∞∠⊥∥△∈∉⊂⊆∪∩∀∃":
+        elif tok.text.isascii() or tok.text in "·°′²³αβγδεζηθλμπρσφχψωΓΔΘΛΠΦΨΩ∂∇∫∬∮∑∏∞∠⊥∥△∈∉⊂⊆∪∩∀∃⋮⋱":
             cur_x += adv + 2.4 + py_rng.gauss(0, 0.55 * chaos)
         else:
             cur_x += adv + word_spacing + py_rng.gauss(0, 0.75 * chaos)
@@ -414,7 +717,7 @@ def draw_token_list(
 
 
 # ============================================================
-# SVG 示意图手绘重绘
+# SVG 示意图与普通位图转手绘线稿
 # ============================================================
 
 def sample_svg_path(d_str: str) -> List[List[Tuple[float, float]]]:
@@ -560,6 +863,59 @@ def render_svg_handdrawn(
     return vh * scale
 
 
+def render_bitmap_handdrawn(
+    ink_layer: Image.Image,
+    image_path: str,
+    x_left: float,
+    y_top: float,
+    target_width: float,
+    target_height: float,
+    config: RenderConfig,
+):
+    """将普通位图（PNG/JPG/WebP）转为透明底手绘黑笔线稿或灰度扫描图，无缝融入作业纸。"""
+    with Image.open(image_path) as src:
+        rgba = src.convert("RGBA")
+        # 透明背景先铺白底，防止透明通道变成黑块
+        white_bg = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
+        white_bg.alpha_composite(rgba)
+        tw = max(16, int(round(target_width)))
+        th = max(16, int(round(target_height)))
+        gray_img = white_bg.convert("L").resize((tw, th), Image.Resampling.LANCZOS)
+
+    g = np.asarray(gray_img, dtype=np.float32) / 255.0
+
+    if config.image_mode == "grayscale":
+        # 灰度扫描模式：纯白全透明，深灰按墨迹浓度融合
+        ink_alpha = np.clip((0.95 - g) / 0.85, 0.0, 1.0)
+        ink_alpha[ink_alpha < 0.05] = 0.0
+    else:
+        # sketch 手绘线稿模式：自适应局部高亮去底 + 轮廓锐提取 + 原黑笔实线保真
+        blur_img = gray_img.filter(ImageFilter.GaussianBlur(radius=6.0))
+        blur = np.asarray(blur_img, dtype=np.float32) / 255.0
+        dodge = np.clip(g / (blur + 1e-3), 0.0, 1.0)
+        # 融合边缘提取与原始深色实心笔画（确保图表坐标轴/文字清晰不发虚）
+        dark_preserve = np.clip((g - 0.14) / 0.72, 0.0, 1.0)
+        combined = np.minimum(dodge, dark_preserve)
+        ink_alpha = np.clip((0.91 - combined) / 0.52, 0.0, 1.0) ** 1.15
+        ink_alpha[ink_alpha < 0.08] = 0.0
+
+    alpha_u8 = np.clip(ink_alpha * 242.0 * config.ink_density, 0.0, 255.0).astype(np.uint8)
+    ink_rgb = config.resolve_ink_rgb()
+    out_arr = np.zeros((th, tw, 4), dtype=np.uint8)
+    out_arr[:, :, 0] = ink_rgb[0]
+    out_arr[:, :, 1] = ink_rgb[1]
+    out_arr[:, :, 2] = ink_rgb[2]
+    out_arr[:, :, 3] = alpha_u8
+    sketch_patch = Image.fromarray(out_arr, mode="RGBA")
+
+    W, H = ink_layer.size
+    px, py = int(round(x_left)), int(round(y_top))
+    if -tw < px < W and -th < py < H:
+        crop = sketch_patch.crop((max(0, -px), max(0, -py), min(tw, W - px), min(th, H - py)))
+        if crop.width > 0 and crop.height > 0:
+            ink_layer.alpha_composite(crop, (max(0, px), max(0, py)))
+
+
 # ============================================================
 # 两阶段渲染管线：阶段1 极速分页规划 + 阶段2 按页确定性光栅化
 # ============================================================
@@ -600,7 +956,6 @@ def plan_pages(
             finish_page()
 
     def place_baseline(asc: float, desc: float, top_pad: float, bottom_pad: float) -> Tuple[float, float]:
-        """计算文本基线位置；横线纸模式下自动将基线吸附到下一条可用横线。"""
         if not use_snap:
             needed = max(min_line_step, asc + desc + top_pad + bottom_pad)
             ensure_space(needed)
@@ -608,7 +963,6 @@ def plan_pages(
             next_y = bl + max(19.0, desc + bottom_pad)
             return bl, next_y
 
-        # 横线纸基线吸附：寻找满足 baseline - asc - 4 >= cur_y 的最小横线槽位
         min_bl = cur_y + asc + 3.0
         slot_k = max(0, math.ceil((min_bl - (first_line_y - 4.0)) / line_step))
         rule_y = first_line_y + slot_k * line_step
@@ -666,7 +1020,7 @@ def plan_pages(
             toks = parse_inline(blk.text, scale=1.0)
             for ind, ltoks in wrap_tokens(toks, usable_w, font_mgr, base_size, aspect_x, word_spacing * 0.7, 52.0, 88.0):
                 _, asc, desc = measure_tokens(ltoks, font_mgr, base_size, aspect_x, word_spacing * 0.7)
-                bl, cur_y = place_baseline(asc, desc, 8.0, 12.0)
+                bl, cur_y = place_baseline(asc, desc, 8.0, 14.0)
                 cur_plan.ops.append(
                     LineOp(
                         tokens=ltoks,
@@ -813,6 +1167,28 @@ def plan_pages(
             has_content = True
             continue
 
+        if blk.kind == "image" and blk.image_path and os.path.exists(blk.image_path):
+            with Image.open(blk.image_path) as im:
+                iw, ih = im.size
+            max_img_w = min(usable_w - 40.0, 1180.0)
+            max_img_h = min(H - mt - mb - 120.0, 620.0)
+            scale = min(max_img_w / max(1, iw), max_img_h / max(1, ih), 1.6)
+            target_w, target_h = iw * scale, ih * scale
+            ensure_space(target_h + 34.0)
+            cur_y += 12.0
+            cur_plan.ops.append(
+                ImageOp(
+                    image_path=blk.image_path,
+                    x_left=ml + (usable_w - target_w) * 0.5,
+                    y_top=cur_y,
+                    target_width=target_w,
+                    target_height=target_h,
+                )
+            )
+            cur_y += target_h + 22.0
+            has_content = True
+            continue
+
     finish_page()
     if not pages:
         pages.append(PagePlan(page_index=0))
@@ -923,6 +1299,10 @@ def render_page_plan(
         elif isinstance(op, SvgOp):
             render_svg_handdrawn(
                 ink_layer, op.svg_path, op.x_left, op.y_top, op.target_width, font_mgr, config, py_rng
+            )
+        elif isinstance(op, ImageOp):
+            render_bitmap_handdrawn(
+                ink_layer, op.image_path, op.x_left, op.y_top, op.target_width, op.target_height, config
             )
 
     paper_img = build_paper(config, np_rng, W, H)

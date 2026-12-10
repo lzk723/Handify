@@ -10,10 +10,16 @@ from .exporter import (
     save_pages_to_disk,
 )
 from .fonts import FontManager, get_font_manager, list_available_fonts
+from .importers import (
+    decode_text_bytes,
+    docx_to_markdown,
+    load_document_as_markdown,
+    load_uploaded_bytes_as_markdown,
+)
 from .parser import Block, Token, parse_markdown_to_blocks, split_markdown_by_h2
 from .renderer import PagePlan, plan_pages, render_blocks_to_pages, render_page_plan
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 __all__ = [
     "__version__",
@@ -26,6 +32,10 @@ __all__ = [
     "FontManager",
     "get_font_manager",
     "list_available_fonts",
+    "decode_text_bytes",
+    "docx_to_markdown",
+    "load_document_as_markdown",
+    "load_uploaded_bytes_as_markdown",
     "Block",
     "Token",
     "parse_markdown_to_blocks",

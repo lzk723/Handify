@@ -26,13 +26,13 @@
       <div class="preset-strip" id="preset-strip" title="一键切换常用风格预设"></div>
 
       <div class="topbar-actions">
-        <label class="btn btn-ghost" title="导入本地 .md 或 .txt 文件">
-          <input type="file" id="file-md-input" accept=".md,.txt,.markdown" hidden />
-          导入文稿
+        <label class="btn btn-ghost" title="导入本地 .md / .txt / .docx (Word) 作业文稿">
+          <input type="file" id="file-md-input" accept=".md,.txt,.markdown,.docx" hidden />
+          导入文稿/Word
         </label>
-        <label class="btn btn-ghost" title="上传 .svg 矢量示意图并在文中引用">
-          <input type="file" id="file-svg-input" accept=".svg" hidden />
-          上传 SVG
+        <label class="btn btn-ghost" title="插入 .png / .jpg / .webp / .svg 插图，自动转为手绘黑笔线稿">
+          <input type="file" id="file-svg-input" accept=".svg,.png,.jpg,.jpeg,.webp,.bmp" hidden />
+          插入插图
         </label>
         <div class="divider-v"></div>
         <button class="btn btn-secondary" id="btn-export-png" title="导出当前预览页 200 DPI 高清 PNG">导出 PNG</button>
@@ -46,7 +46,7 @@
       <!-- 左栏：Markdown 与公式编辑器 -->
       <section class="pane pane-editor" id="editor-dropzone">
         <div class="pane-header">
-          <div class="pane-title">文稿编辑 <span class="hint-tag">支持拖拽 .md / 粘贴 AI 公式</span></div>
+          <div class="pane-title">文稿编辑 <span class="hint-tag">支持拖拽 .md / .docx / 图片</span></div>
           <div class="editor-head-actions">
             <label class="toggle-chip" title="按 Markdown 二级标题 (## ) 拆分为独立题目分页">
               <input type="checkbox" id="chk-split-h2" />
@@ -59,12 +59,14 @@
 
         <div class="snippet-bar">
           <span class="snippet-label">快捷插入：</span>
-          <button class="chip" data-snippet="$$\n\n$$">块级公式</button>
-          <button class="chip" data-snippet="\frac{a}{b}">竖式分式</button>
+          <button class="chip" data-snippet="$$\n\n$$">公式块</button>
+          <button class="chip" data-snippet="\frac{a}{b}">分式</button>
           <button class="chip" data-snippet="\sqrt{x}">根号</button>
-          <button class="chip" data-snippet="\dot{x}">导数点</button>
-          <button class="chip" data-snippet="\vec{F}">矢量</button>
-          <button class="chip" data-snippet="| 物理量 | 公式 | 说明 |\n| --- | --- | --- |\n| 符号 | $x$ | 描述 |\n">手绘表格</button>
+          <button class="chip" data-snippet="\int_{0}^{\infty} f(x)\,dx">定积分</button>
+          <button class="chip" data-snippet="\sum_{i=1}^{n} x_i">求和</button>
+          <button class="chip" data-snippet="$$\nf(x) = \begin{cases}\nx^2, & x \ge 0 \\\n-x, & x < 0\n\end{cases}\n$$">方程组</button>
+          <button class="chip" data-snippet="$$\nA = \begin{bmatrix}\n1 & 2 \\\n3 & 4\n\end{bmatrix}\n$$">矩阵</button>
+          <button class="chip" data-snippet="| 物理量 | 公式 | 说明 |\n| --- | --- | --- |\n| 符号 | $x$ | 描述 |\n">表格</button>
         </div>
 
         <textarea
@@ -260,6 +262,14 @@
               <span>数学斜杠自动转竖式分式</span>
               <input type="checkbox" id="cfg-auto_frac" checked />
             </label>
+
+            <div class="field-row" style="margin-top:8px;">
+              <label for="cfg-image_mode">位图插图手绘化模式</label>
+              <select id="cfg-image_mode" class="select-full">
+                <option value="sketch">自动提取黑笔手绘线稿（去白底）</option>
+                <option value="grayscale">灰度高对比扫描融合（保留灰阶）</option>
+              </select>
+            </div>
           </div>
         </div>
       </aside>

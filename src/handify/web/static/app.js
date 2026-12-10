@@ -42,6 +42,7 @@
     cfgSnapLines: $("cfg-snap_to_lines"),
     snapLinesRow: $("snap-lines-row"),
     cfgAutoFrac: $("cfg-auto_frac"),
+    cfgImageMode: $("cfg-image_mode"),
     cfgSeed: $("cfg-seed"),
     cfgInkCustom: $("cfg-ink-custom"),
     toast: $("toast"),
@@ -104,6 +105,7 @@
     el.cfgPostprocess.value = cfg.postprocess || "scan";
     el.cfgFont.value = cfg.font || "yozai";
     el.cfgAutoFrac.checked = cfg.auto_frac !== false;
+    el.cfgImageMode.value = cfg.image_mode || "sketch";
     el.cfgSeed.value = cfg.seed ?? 2026;
 
     // 墨水色板
@@ -256,7 +258,29 @@
     scheduleRender(260);
   }
 
-  function loadTextFile(file) {
+  async function loadDocumentFile(file) {
+    const low = file.name.toLowerCase();
+    if (low.endsWith(".docx")) {
+      showToast(`正在解析 Word 文档：${file.name}…`, 5000);
+      const form = new FormData();
+      form.append("file", file);
+      try {
+        const resp = await fetch("/api/import-doc", { method: "POST", body: form });
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.detail || "导入失败");
+        el.editor.value = data.markdown || "";
+        if (data.filename) el.filename.value = data.filename;
+        state.pageIndex = 0;
+        state.docIndex = 0;
+        updateEditorStats();
+        showToast(`已导入 Word 文档：${file.name}`);
+        renderPreview();
+      } catch (err) {
+        showToast(`Word 导入失败：${err.message}`, 4000);
+      }
+      return;
+    }
+
     const reader = new FileReader();
     reader.onload = () => {
       el.editor.value = String(reader.result || "");
@@ -271,17 +295,17 @@
     reader.readAsText(file, "utf-8");
   }
 
-  async function uploadSvgFile(file) {
+  async function uploadAssetFile(file) {
     const form = new FormData();
     form.append("file", file);
     try {
-      const resp = await fetch("/api/upload-svg", { method: "POST", body: form });
+      const resp = await fetch("/api/upload-asset", { method: "POST", body: form });
       const data = await resp.json();
       if (!resp.ok) throw new Error(data.detail || "上传失败");
       insertAtCursor(`\n${data.markdown_snippet}\n`);
-      showToast(`已上传并插入 SVG：${data.filename}`);
+      showToast(`已插入手绘插图：${data.filename}`);
     } catch (err) {
-      showToast(`SVG 上传失败：${err.message}`);
+      showToast(`插图上传失败：${err.message}`);
     }
   }
 
@@ -314,22 +338,23 @@
     el.dropzone.addEventListener("drop", (e) => {
       const file = e.dataTransfer?.files?.[0];
       if (!file) return;
-      if (file.name.toLowerCase().endsWith(".svg")) {
-        uploadSvgFile(file);
+      const low = file.name.toLowerCase();
+      if (/\.(svg|png|jpe?g|webp|bmp)$/.test(low)) {
+        uploadAssetFile(file);
       } else {
-        loadTextFile(file);
+        loadDocumentFile(file);
       }
     });
 
     $("file-md-input").addEventListener("change", (e) => {
       const f = e.target.files?.[0];
-      if (f) loadTextFile(f);
+      if (f) loadDocumentFile(f);
       e.target.value = "";
     });
 
     $("file-svg-input").addEventListener("change", (e) => {
       const f = e.target.files?.[0];
-      if (f) uploadSvgFile(f);
+      if (f) uploadAssetFile(f);
       e.target.value = "";
     });
 
@@ -483,6 +508,11 @@
 
     el.cfgAutoFrac.addEventListener("change", () => {
       state.config.auto_frac = el.cfgAutoFrac.checked;
+      scheduleRender(120);
+    });
+
+    el.cfgImageMode.addEventListener("change", () => {
+      state.config.image_mode = el.cfgImageMode.value;
       scheduleRender(120);
     });
 

@@ -84,6 +84,7 @@ class RenderConfig:
 
     # 编译与性能选项
     auto_frac: bool = True             # 行内斜杠数学分数自动转竖式分式
+    image_mode: str = "sketch"         # sketch(自动转手绘黑笔线稿) | grayscale(灰度扫描嵌入)
     fast_preview: bool = False         # 交互预览加速模式（跳过重度全图滤波，保持 100% 一致分页）
 
     def resolve_ink_rgb(self) -> Tuple[int, int, int]:
@@ -118,6 +119,7 @@ class RenderConfig:
         cfg = cls(**filtered)
         cfg.paper_type = cfg.paper_type if cfg.paper_type in ("blank", "lined", "grid") else "blank"
         cfg.postprocess = cfg.postprocess if cfg.postprocess in ("none", "scan", "camscanner", "photo") else "scan"
+        cfg.image_mode = cfg.image_mode if cfg.image_mode in ("sketch", "grayscale") else "sketch"
         cfg.font_size = float(max(26.0, min(58.0, cfg.font_size)))
         cfg.aspect_x = float(max(0.78, min(1.15, cfg.aspect_x)))
         cfg.word_spacing = float(max(-5.0, min(10.0, cfg.word_spacing)))

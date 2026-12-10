@@ -25,7 +25,8 @@ from ..exporter import (
     named_pages_to_zip_bytes,
 )
 from ..fonts import get_font_manager, list_available_fonts
-from ..parser import parse_markdown_to_blocks, split_markdown_by_h2
+from ..importers import load_uploaded_bytes_as_markdown
+from ..parser import BITMAP_EXTS, parse_markdown_to_blocks, split_markdown_by_h2
 from ..renderer import plan_pages, render_blocks_to_pages, render_page_plan
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
@@ -186,15 +187,36 @@ def create_app() -> FastAPI:
         )
 
     @application.post("/api/upload-svg")
-    async def upload_svg(file: UploadFile = File(...)):
-        if not file.filename or not file.filename.lower().endswith(".svg"):
-            raise HTTPException(status_code=400, detail="仅支持上传 .svg 矢量图文件")
+    @application.post("/api/upload-asset")
+    async def upload_asset(file: UploadFile = File(...)):
+        allowed = (".svg",) + BITMAP_EXTS
+        if not file.filename or not file.filename.lower().endswith(allowed):
+            raise HTTPException(status_code=400, detail="仅支持上传 .svg / .png / .jpg / .jpeg / .webp / .bmp 插图文件")
         safe_name = os.path.basename(file.filename)
         dest = os.path.join(UPLOAD_SESSION_DIR, safe_name)
         content = await file.read()
         with open(dest, "wb") as f:
             f.write(content)
-        return {"ok": True, "filename": safe_name, "markdown_snippet": f"![{os.path.splitext(safe_name)[0]}]({safe_name})"}
+        return {
+            "ok": True,
+            "filename": safe_name,
+            "markdown_snippet": f"![{os.path.splitext(safe_name)[0]}]({safe_name})",
+        }
+
+    @application.post("/api/import-doc")
+    async def import_document(file: UploadFile = File(...)):
+        if not file.filename:
+            raise HTTPException(status_code=400, detail="未检测到上传文件名")
+        ext = os.path.splitext(file.filename)[1].lower()
+        if ext not in (".md", ".txt", ".markdown", ".docx"):
+            raise HTTPException(status_code=400, detail="仅支持导入 .md / .txt / .docx 文稿")
+        content = await file.read()
+        try:
+            md_text = load_uploaded_bytes_as_markdown(content, file.filename, UPLOAD_SESSION_DIR)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"文档解析失败: {exc}") from exc
+        stem = os.path.splitext(os.path.basename(file.filename))[0]
+        return {"ok": True, "filename": stem, "markdown": md_text}
 
     @application.post("/api/preview")
     async def preview_page(req: PreviewRequest):
