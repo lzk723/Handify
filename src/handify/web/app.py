@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Handify Studio FastAPI 后端：提供实时分页预览、SVG 附图上传与高清 PNG/PDF/ZIP 导出。"""
+"""Handify Studio FastAPI 后端：实时分页预览、热区坐标、PDF/Word/OCR 导入、真迹采集与高清导出。"""
 
 from __future__ import annotations
 
@@ -8,16 +8,21 @@ import os
 import tempfile
 import time
 import urllib.parse
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Tuple
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic import BaseModel, Field
 
 from .. import __version__
-from ..config import PROJECT_ROOT, RenderConfig
+from ..config import PAGE_HEIGHT, PAGE_WIDTH, PROJECT_ROOT, RenderConfig
+from ..custom_glyphs import (
+    generate_collection_template_pdf_bytes,
+    ingest_filled_template,
+    list_custom_glyph_sets,
+)
 from ..exporter import (
     images_to_jpeg_bytes,
     images_to_pdf_bytes,
@@ -32,7 +37,6 @@ from ..renderer import plan_pages, render_blocks_to_pages, render_page_plan
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 SAMPLE_MD_PATH = os.path.join(PROJECT_ROOT, "examples", "inputs", "sample_markdown.md")
 
-# 本次工作台会话临时存放上传的 SVG 附图目录
 UPLOAD_SESSION_DIR = os.path.join(tempfile.gettempdir(), "handify_studio_uploads")
 os.makedirs(UPLOAD_SESSION_DIR, exist_ok=True)
 
@@ -48,6 +52,9 @@ STYLE_PRESETS: List[Dict[str, Any]] = [
             "font": "yozai",
             "ink_color": "black",
             "ink_density": 1.0,
+            "stroke_boldness": 1.0,
+            "elastic_warp": 0.55,
+            "slant_bias": 0.0,
             "font_size": 40.5,
             "line_spacing": 58.0,
             "chaos": 1.0,
@@ -64,6 +71,9 @@ STYLE_PRESETS: List[Dict[str, Any]] = [
             "font": "yozai",
             "ink_color": "black",
             "ink_density": 1.0,
+            "stroke_boldness": 1.0,
+            "elastic_warp": 0.6,
+            "slant_bias": 1.0,
             "font_size": 39.0,
             "line_spacing": 62.0,
             "chaos": 0.9,
@@ -80,6 +90,9 @@ STYLE_PRESETS: List[Dict[str, Any]] = [
             "font": "yozai",
             "ink_color": "black",
             "ink_density": 1.1,
+            "stroke_boldness": 1.08,
+            "elastic_warp": 0.55,
+            "slant_bias": 0.0,
             "font_size": 40.5,
             "line_spacing": 58.0,
             "chaos": 1.0,
@@ -89,13 +102,16 @@ STYLE_PRESETS: List[Dict[str, Any]] = [
     {
         "id": "desk_photo",
         "name": "桌面手机实拍",
-        "desc": "柔和暖色台灯光影 + 微纸面起伏与倾角",
+        "desc": "柔和暖色台灯光影 + 0.5mm 碳素黑 + 微倾角",
         "config": {
             "paper_type": "lined",
             "postprocess": "photo",
             "font": "yozai",
             "ink_color": "charcoal",
             "ink_density": 0.96,
+            "stroke_boldness": 0.98,
+            "elastic_warp": 0.72,
+            "slant_bias": 1.5,
             "font_size": 39.5,
             "line_spacing": 62.0,
             "chaos": 1.15,
@@ -105,13 +121,16 @@ STYLE_PRESETS: List[Dict[str, Any]] = [
     {
         "id": "blue_fountain",
         "name": "蓝黑钢笔笔记",
-        "desc": "5mm 方格纸 + 行楷手写体 + 蓝黑墨水",
+        "desc": "5mm 方格纸 + 行楷手写体 + 蓝黑墨水 + 右倾笔锋",
         "config": {
             "paper_type": "grid",
             "postprocess": "scan",
             "font": "longcang",
             "ink_color": "blue_black",
             "ink_density": 0.98,
+            "stroke_boldness": 1.05,
+            "elastic_warp": 0.65,
+            "slant_bias": 3.0,
             "font_size": 42.0,
             "line_spacing": 60.0,
             "chaos": 1.1,
@@ -178,7 +197,10 @@ def create_app() -> FastAPI:
         return JSONResponse(
             {
                 "version": __version__,
+                "page_width": PAGE_WIDTH,
+                "page_height": PAGE_HEIGHT,
                 "fonts": list_available_fonts(),
+                "custom_glyph_sets": list_custom_glyph_sets(),
                 "default_config": RenderConfig().to_dict(),
                 "presets": STYLE_PRESETS,
                 "sample_markdown": _load_sample_markdown(),
@@ -204,19 +226,50 @@ def create_app() -> FastAPI:
         }
 
     @application.post("/api/import-doc")
-    async def import_document(file: UploadFile = File(...)):
+    async def import_document(
+        file: UploadFile = File(...),
+        force_ocr: bool = Form(False),
+    ):
         if not file.filename:
             raise HTTPException(status_code=400, detail="未检测到上传文件名")
         ext = os.path.splitext(file.filename)[1].lower()
-        if ext not in (".md", ".txt", ".markdown", ".docx"):
-            raise HTTPException(status_code=400, detail="仅支持导入 .md / .txt / .docx 文稿")
+        allowed = (".md", ".txt", ".markdown", ".docx", ".pdf") + BITMAP_EXTS
+        if ext not in allowed:
+            raise HTTPException(status_code=400, detail="支持导入 .md / .txt / .docx / .pdf 或笔记照片 (.png/.jpg)")
         content = await file.read()
         try:
-            md_text = load_uploaded_bytes_as_markdown(content, file.filename, UPLOAD_SESSION_DIR)
+            md_text, info = load_uploaded_bytes_as_markdown(
+                content, file.filename, UPLOAD_SESSION_DIR, force_ocr=force_ocr
+            )
         except Exception as exc:
-            raise HTTPException(status_code=400, detail=f"文档解析失败: {exc}") from exc
+            raise HTTPException(status_code=400, detail=f"文档识别或解析失败: {exc}") from exc
         stem = os.path.splitext(os.path.basename(file.filename))[0]
-        return {"ok": True, "filename": stem, "markdown": md_text}
+        return {"ok": True, "filename": stem, "markdown": md_text, "info": info}
+
+    @application.get("/api/glyphs/template")
+    async def download_glyph_template():
+        pdf_bytes = generate_collection_template_pdf_bytes()
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={"Content-Disposition": _content_disposition("Handify_个人高频真迹采集表.pdf")},
+        )
+
+    @application.post("/api/glyphs/ingest")
+    async def upload_glyph_template(
+        file: UploadFile = File(...),
+        pack_name: str = Form("我的真迹"),
+        page_no: int = Form(1),
+    ):
+        if not file.filename:
+            raise HTTPException(status_code=400, detail="请上传填写后的采集表图片")
+        content = await file.read()
+        try:
+            res = ingest_filled_template(content, pack_name=pack_name, page_no=int(page_no))
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"真迹切图入库失败: {exc}") from exc
+        res["custom_glyph_sets"] = list_custom_glyph_sets()
+        return JSONResponse(res)
 
     @application.post("/api/preview")
     async def preview_page(req: PreviewRequest):
@@ -232,7 +285,6 @@ def create_app() -> FastAPI:
         doc_idx = max(0, min(req.doc_index, len(docs) - 1))
         doc_name, doc_text = docs[doc_idx]
 
-        # 与 CLI 保持一致的每文档种子偏移
         doc_seed = cfg.seed + (doc_idx + 1) * 41 if req.split_h2 else cfg.seed
         doc_cfg = RenderConfig.from_dict({**cfg.to_dict(), "seed": doc_seed})
 
@@ -241,7 +293,8 @@ def create_app() -> FastAPI:
         total_pages = len(plans)
         page_idx = max(0, min(req.page_index, total_pages - 1))
 
-        img = render_page_plan(plans[page_idx], font_mgr, doc_cfg)
+        active_plan = plans[page_idx]
+        img = render_page_plan(active_plan, font_mgr, doc_cfg)
         max_w = max(600, min(1654, int(req.preview_width)))
         if req.fast_preview:
             raw = images_to_jpeg_bytes(img, max_width=max_w, quality=88)
@@ -260,6 +313,9 @@ def create_app() -> FastAPI:
                 "doc_index": doc_idx,
                 "doc_name": doc_name,
                 "docs": [{"index": i, "name": name} for i, (name, _) in enumerate(docs)],
+                "page_width": PAGE_WIDTH,
+                "page_height": PAGE_HEIGHT,
+                "regions": [r.to_dict() for r in active_plan.regions],
                 "render_ms": elapsed_ms,
                 "image_data_url": f"data:{mime};base64,{b64}",
             }

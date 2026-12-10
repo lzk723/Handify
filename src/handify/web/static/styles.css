@@ -46,7 +46,7 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
+  gap: 12px;
   flex-shrink: 0;
 }
 
@@ -54,7 +54,7 @@ html, body {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-width: 220px;
+  min-width: 210px;
 }
 
 .brand-mark {
@@ -105,7 +105,7 @@ html, body {
   background: var(--bg-subtle);
   color: var(--text-main);
   border-radius: 99px;
-  padding: 4px 11px;
+  padding: 4px 10px;
   font-size: 12px;
   cursor: pointer;
   white-space: nowrap;
@@ -126,7 +126,7 @@ html, body {
 .topbar-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   flex-shrink: 0;
 }
 
@@ -137,16 +137,25 @@ html, body {
   margin: 0 2px;
 }
 
+.mini-sep {
+  display: inline-block;
+  width: 1px;
+  height: 15px;
+  background: var(--border-strong);
+  margin: 0 2px;
+}
+
 .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   height: 32px;
-  padding: 0 12px;
+  padding: 0 11px;
   border-radius: var(--radius-sm);
   border: 1px solid transparent;
   font-size: 12px;
   font-weight: 500;
+  text-decoration: none;
   cursor: pointer;
   transition: all 0.14s ease;
   user-select: none;
@@ -198,6 +207,7 @@ html, body {
   font-size: 11px;
   cursor: pointer;
   transition: all 0.12s ease;
+  white-space: nowrap;
 }
 
 .btn-mini:hover {
@@ -227,7 +237,7 @@ html, body {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(320px, 28%) 1fr 296px;
+  grid-template-columns: minmax(340px, 29%) 1fr 304px;
 }
 
 .pane {
@@ -306,13 +316,59 @@ html, body {
   accent-color: var(--accent);
 }
 
+/* 选中文字局部样式工具条 */
+.selection-style-bar {
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: #fcfbf9;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.color-dot {
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  background: var(--c, #0a0b0e);
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 1px var(--border-strong);
+  cursor: pointer;
+  padding: 0;
+  transition: transform 0.12s ease;
+  flex-shrink: 0;
+}
+
+.color-dot:hover {
+  transform: scale(1.14);
+}
+
+.color-dot-custom {
+  position: relative;
+  background: conic-gradient(#e74c3c, #f1c40f, #2ecc71, #3498db, #9b59b6, #e74c3c);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.color-dot-custom input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
 .snippet-bar {
-  padding: 7px 12px;
+  padding: 6px 12px;
   border-bottom: 1px solid var(--border);
   background: var(--bg-subtle);
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   flex-wrap: wrap;
 }
 
@@ -326,7 +382,7 @@ html, body {
   background: var(--bg-surface);
   color: var(--text-main);
   font-size: 11px;
-  padding: 2px 7px;
+  padding: 2px 6px;
   border-radius: 4px;
   cursor: pointer;
 }
@@ -380,7 +436,7 @@ html, body {
   background: var(--bg-surface);
 }
 
-/* 中栏：画布预览 */
+/* 中栏：画布预览与交互直调层 */
 .pane-preview {
   background: var(--bg-desk);
   background-image: radial-gradient(#d3d0c7 1px, transparent 1px);
@@ -389,21 +445,21 @@ html, body {
 
 .preview-toolbar {
   height: 40px;
-  padding: 0 14px;
-  background: rgba(255, 255, 255, 0.88);
+  padding: 0 12px;
+  background: rgba(255, 255, 255, 0.9);
   backdrop-filter: blur(8px);
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   flex-shrink: 0;
 }
 
 .preview-nav, .preview-tools, .zoom-group {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
 }
 
 .btn-icon {
@@ -432,13 +488,13 @@ html, body {
 .page-indicator {
   font-size: 12px;
   font-weight: 500;
-  min-width: 72px;
+  min-width: 68px;
   text-align: center;
 }
 
 .select-compact {
   height: 26px;
-  max-width: 170px;
+  max-width: 160px;
   border-radius: 5px;
   border: 1px solid var(--border);
   background: var(--bg-surface);
@@ -451,9 +507,9 @@ html, body {
   color: var(--text-muted);
   background: var(--bg-subtle);
   border: 1px solid var(--border);
-  padding: 2px 8px;
+  padding: 2px 7px;
   border-radius: 99px;
-  min-width: 56px;
+  min-width: 52px;
   text-align: center;
 }
 
@@ -463,7 +519,7 @@ html, body {
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding: 24px 28px 40px;
+  padding: 24px 28px 44px;
 }
 
 .paper-frame {
@@ -480,11 +536,151 @@ html, body {
   width: 100%;
   height: auto;
   user-select: none;
+  pointer-events: none;
+}
+
+/* 交互框选层 */
+.interactive-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  cursor: crosshair;
+  user-select: none;
+}
+
+.interactive-layer.disabled {
+  pointer-events: none;
+}
+
+.region-box {
+  position: absolute;
+  border: 1.5px dashed transparent;
+  border-radius: 3px;
+  transition: border-color 0.1s ease, background 0.1s ease;
+  cursor: grab;
+}
+
+.region-box:hover {
+  border-color: rgba(31, 77, 153, 0.55);
+  background: rgba(31, 77, 153, 0.045);
+}
+
+.region-box.selected {
+  border: 1.8px solid var(--accent);
+  background: rgba(31, 77, 153, 0.075);
+  z-index: 15;
+}
+
+.region-box.dragging {
+  cursor: grabbing;
+  border-style: solid;
+  background: rgba(31, 77, 153, 0.14);
+}
+
+.region-tag {
+  position: absolute;
+  top: -18px;
+  left: -1px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 10px;
+  line-height: 16px;
+  padding: 0 5px;
+  border-radius: 3px 3px 0 0;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.region-box:hover .region-tag,
+.region-box.selected .region-tag {
+  opacity: 1;
+}
+
+.resize-handle {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+  background: #fff;
+  border: 2px solid var(--accent);
+  cursor: nwse-resize;
+  display: none;
+}
+
+.region-box.selected .resize-handle {
+  display: block;
+}
+
+.marquee-box {
+  position: absolute;
+  border: 1.5px dashed var(--accent);
+  background: rgba(31, 77, 153, 0.12);
+  pointer-events: none;
+  z-index: 25;
+}
+
+/* 选中元素悬浮微调条 */
+.floating-bar {
+  position: absolute;
+  z-index: 35;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  background: rgba(24, 27, 34, 0.94);
+  color: #fff;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.fb-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: #dbe6fa;
+}
+
+.fb-dot {
+  width: 16px;
+  height: 16px;
+  border-width: 1.5px;
+}
+
+.fb-btn {
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.fb-btn:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.fb-btn.fb-danger:hover {
+  background: #c62828;
+  border-color: #c62828;
+}
+
+.fb-scale-val {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: #9ec0ff;
+  min-width: 34px;
+  text-align: center;
 }
 
 .render-overlay {
   position: absolute;
   inset: 0;
+  z-index: 40;
   background: rgba(255, 255, 255, 0.56);
   backdrop-filter: blur(2px);
   display: flex;
@@ -514,12 +710,12 @@ html, body {
 .controls-scroll {
   flex: 1;
   overflow-y: auto;
-  padding: 12px 14px 24px;
+  padding: 12px 14px 28px;
 }
 
 .control-group {
-  padding-bottom: 14px;
-  margin-bottom: 14px;
+  padding-bottom: 13px;
+  margin-bottom: 13px;
   border-bottom: 1px solid var(--border);
 }
 
@@ -534,7 +730,7 @@ html, body {
   color: var(--text-muted);
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  margin-bottom: 10px;
+  margin-bottom: 9px;
 }
 
 .paper-cards {
@@ -592,13 +788,13 @@ html, body {
 }
 
 .field-row {
-  margin-bottom: 10px;
+  margin-bottom: 9px;
 }
 
 .field-row > label {
   display: block;
   font-size: 12px;
-  margin-bottom: 5px;
+  margin-bottom: 4px;
   color: var(--text-main);
 }
 
@@ -617,7 +813,7 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 6px 0;
+  padding: 5px 0;
   font-size: 12px;
   cursor: pointer;
 }
@@ -635,8 +831,8 @@ html, body {
 }
 
 .swatch {
-  width: 24px;
-  height: 24px;
+  width: 23px;
+  height: 23px;
   border-radius: 50%;
   background: var(--c);
   border: 2px solid #fff;
@@ -673,7 +869,7 @@ html, body {
 }
 
 .slider-row {
-  margin-bottom: 10px;
+  margin-bottom: 9px;
 }
 
 .slider-head {
@@ -744,6 +940,111 @@ html, body {
   font-size: 12px;
 }
 
+/* 个人真迹工坊弹窗 */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  background: rgba(15, 18, 24, 0.45);
+  backdrop-filter: blur(3px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.modal-card {
+  width: 100%;
+  max-width: 560px;
+  background: var(--bg-surface);
+  border-radius: 12px;
+  box-shadow: 0 20px 54px rgba(0, 0, 0, 0.25);
+  overflow: hidden;
+}
+
+.modal-header {
+  padding: 15px 18px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.modal-title {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.modal-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.modal-body {
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.modal-step {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 12px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.step-num {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 700;
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.step-content {
+  flex: 1;
+}
+
+.step-title {
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.step-desc {
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.glyph-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.input-text {
+  height: 32px;
+  padding: 0 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  font-size: 12px;
+  width: 128px;
+}
+
 .toast {
   position: fixed;
   bottom: 20px;
@@ -762,9 +1063,9 @@ html, body {
   display: none !important;
 }
 
-@media (max-width: 1120px) {
+@media (max-width: 1160px) {
   .workspace {
-    grid-template-columns: 300px 1fr 264px;
+    grid-template-columns: 310px 1fr 272px;
   }
   .preset-strip {
     display: none;

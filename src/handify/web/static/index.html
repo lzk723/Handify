@@ -18,21 +18,21 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title">Handify Studio <span id="app-version" class="version-badge">v1.0.0</span></div>
-          <div class="brand-sub">Markdown / LaTeX 公式 · 本地高保真手写扫描工作台</div>
+          <div class="brand-title">Handify Studio <span id="app-version" class="version-badge">v1.2.0</span></div>
+          <div class="brand-sub">PDF/Word 识别 · 局部选色 · 框选直调排版 · 高拟真手写工作台</div>
         </div>
       </div>
 
       <div class="preset-strip" id="preset-strip" title="一键切换常用风格预设"></div>
 
       <div class="topbar-actions">
-        <label class="btn btn-ghost" title="导入本地 .md / .txt / .docx (Word) 作业文稿">
-          <input type="file" id="file-md-input" accept=".md,.txt,.markdown,.docx" hidden />
-          导入文稿/Word
+        <label class="btn btn-ghost" title="导入 .md / .txt / .docx / .pdf（含扫描件离线 OCR）或拍照笔记识别">
+          <input type="file" id="file-md-input" accept=".md,.txt,.markdown,.docx,.pdf,.png,.jpg,.jpeg,.webp" hidden />
+          导入/识别文档
         </label>
-        <label class="btn btn-ghost" title="插入 .png / .jpg / .webp / .svg 插图，自动转为手绘黑笔线稿">
+        <label class="btn btn-ghost" title="插入 .png / .jpg / .webp / .svg 插图，自动去底转为手绘黑笔线稿">
           <input type="file" id="file-svg-input" accept=".svg,.png,.jpg,.jpeg,.webp,.bmp" hidden />
-          插入插图
+          插入手绘插图
         </label>
         <div class="divider-v"></div>
         <button class="btn btn-secondary" id="btn-export-png" title="导出当前预览页 200 DPI 高清 PNG">导出 PNG</button>
@@ -43,10 +43,10 @@
 
     <!-- 三栏主工作区 -->
     <main class="workspace">
-      <!-- 左栏：Markdown 与公式编辑器 -->
+      <!-- 左栏：Markdown 与局部样式编辑器 -->
       <section class="pane pane-editor" id="editor-dropzone">
         <div class="pane-header">
-          <div class="pane-title">文稿编辑 <span class="hint-tag">支持拖拽 .md / .docx / 图片</span></div>
+          <div class="pane-title">文稿编辑 <span class="hint-tag">拖拽 .md / .docx / .pdf / 图</span></div>
           <div class="editor-head-actions">
             <label class="toggle-chip" title="按 Markdown 二级标题 (## ) 拆分为独立题目分页">
               <input type="checkbox" id="chk-split-h2" />
@@ -57,12 +57,33 @@
           </div>
         </div>
 
+        <!-- 选中文字局部样式工具条 -->
+        <div class="selection-style-bar">
+          <span class="snippet-label">选中文字变色/标注：</span>
+          <button class="color-dot" data-inline-color="red" style="--c:#be2026" title="把选中的文字改为红笔"></button>
+          <button class="color-dot" data-inline-color="blue" style="--c:#184eb6" title="把选中的文字改为蓝笔"></button>
+          <button class="color-dot" data-inline-color="black" style="--c:#0a0b0e" title="把选中的文字改为黑笔"></button>
+          <button class="color-dot" data-inline-color="green" style="--c:#187642" title="把选中的文字改为绿笔"></button>
+          <button class="color-dot" data-inline-color="purple" style="--c:#682e9e" title="把选中的文字改为紫笔"></button>
+          <label class="color-dot color-dot-custom" title="给选中的文字指定任意颜色">
+            <input type="color" id="inline-custom-color" value="#be2026" />
+            <span>+</span>
+          </label>
+          <span class="mini-sep"></span>
+          <button class="chip" data-inline-wrap="u" title="给选中文字加手绘下划线">下划线</button>
+          <button class="chip" data-inline-wrap="ru" title="给选中文字加红色重点下划线">红线</button>
+          <button class="chip" data-inline-wrap="wave" title="给选中文字加波浪线">波浪线</button>
+          <button class="chip" data-inline-size="1.18" title="将选中文字局部放大">字大+</button>
+          <button class="chip" id="btn-clear-inline-style" title="清除选中文字的颜色与下划线标记">清除</button>
+        </div>
+
+        <!-- 公式与结构快捷插入条 -->
         <div class="snippet-bar">
-          <span class="snippet-label">快捷插入：</span>
+          <span class="snippet-label">插入：</span>
           <button class="chip" data-snippet="$$\n\n$$">公式块</button>
           <button class="chip" data-snippet="\frac{a}{b}">分式</button>
           <button class="chip" data-snippet="\sqrt{x}">根号</button>
-          <button class="chip" data-snippet="\int_{0}^{\infty} f(x)\,dx">定积分</button>
+          <button class="chip" data-snippet="\int_{0}^{\infty} f(x)\,dx">积分</button>
           <button class="chip" data-snippet="\sum_{i=1}^{n} x_i">求和</button>
           <button class="chip" data-snippet="$$\nf(x) = \begin{cases}\nx^2, & x \ge 0 \\\n-x, & x < 0\n\end{cases}\n$$">方程组</button>
           <button class="chip" data-snippet="$$\nA = \begin{bmatrix}\n1 & 2 \\\n3 & 4\n\end{bmatrix}\n$$">矩阵</button>
@@ -73,7 +94,7 @@
           id="md-editor"
           class="md-textarea"
           spellcheck="false"
-          placeholder="在此输入或粘贴 Markdown / 纯文本作业内容，支持 $...$、$$...$$、\(...\)、\[...\] 数学公式、表格与 SVG 简图...&#10;&#10;提示：可直接把本地 .md / .txt 文件拖进这里，按 Ctrl + Enter 立即刷新预览。"
+          placeholder="在此输入、粘贴作业内容，或拖入 .md / .docx / .pdf（支持扫描版离线 OCR）...&#10;&#10;• 选中任意文字后，点上方色点可单独改红/蓝/黑/下划线；&#10;• 在右侧 A4 预览图开启「框选调排版」，可直接拖拽移动文字或缩放表格大小。"
         ></textarea>
 
         <div class="editor-footer">
@@ -85,7 +106,7 @@
         </div>
       </section>
 
-      <!-- 中栏：A4 纸张实时画布 -->
+      <!-- 中栏：A4 纸张实时画布（支持框选与直接拖拽调排版） -->
       <section class="pane pane-preview">
         <div class="preview-toolbar">
           <div class="preview-nav">
@@ -96,6 +117,10 @@
           </div>
 
           <div class="preview-tools">
+            <button class="btn-mini active" id="btn-layout-mode" title="开启后可在 A4 预览图上点击或框选任意段落/表格/插图，直接拖拽移动位置、拖角标缩放大小或一键改色">
+              ✋ 框选调排版
+            </button>
+            <button class="btn-mini hidden" id="btn-clear-overrides" title="清除全部手动拖拽与缩放微调">还原排版</button>
             <div class="zoom-group">
               <button class="btn-mini" data-zoom="fit">适应</button>
               <button class="btn-mini" data-zoom="0.75">75%</button>
@@ -104,16 +129,37 @@
             </div>
             <label class="toggle-chip" title="极速预览跳过重度全图噪点以秒出结果；关闭可查看完整 200 DPI 颗粒质感">
               <input type="checkbox" id="chk-fast-preview" checked />
-              <span>极速预览</span>
+              <span>极速</span>
             </label>
-            <button class="btn-mini" id="btn-reroll-seed" title="随机更换书写微扰种子，重新排布字迹">🎲 换笔迹</button>
+            <button class="btn-mini" id="btn-reroll-seed" title="随机更换书写微扰种子">🎲</button>
             <span class="latency-pill" id="render-status">就绪</span>
           </div>
         </div>
 
         <div class="canvas-stage" id="canvas-stage">
           <div class="paper-frame" id="paper-frame">
-            <img id="preview-img" alt="A4 手写预览页" />
+            <img id="preview-img" alt="A4 手写预览页" draggable="false" />
+            <!-- 交互框选与拖拽微调叠加层 -->
+            <div class="interactive-layer" id="interactive-layer">
+              <div class="marquee-box hidden" id="marquee-box"></div>
+            </div>
+            <!-- 选中元素悬浮快捷微调栏 -->
+            <div class="floating-bar hidden" id="floating-bar">
+              <span class="fb-title" id="fb-title">已选 1 项</span>
+              <span class="mini-sep"></span>
+              <button class="color-dot fb-dot" data-blk-color="" style="background:linear-gradient(135deg,#fff 45%,#d33 45%,#d33 55%,#fff 55%)" title="恢复默认墨色"></button>
+              <button class="color-dot fb-dot" data-blk-color="black" style="--c:#0a0b0e" title="黑笔"></button>
+              <button class="color-dot fb-dot" data-blk-color="red" style="--c:#be2026" title="红笔"></button>
+              <button class="color-dot fb-dot" data-blk-color="blue" style="--c:#184eb6" title="蓝笔"></button>
+              <button class="color-dot fb-dot" data-blk-color="green" style="--c:#187642" title="绿笔"></button>
+              <span class="mini-sep"></span>
+              <button class="fb-btn" id="fb-ul-toggle" title="切换手绘重点红线">下划线</button>
+              <button class="fb-btn" id="fb-scale-down" title="缩小 8%">A-</button>
+              <span class="fb-scale-val" id="fb-scale-val">100%</span>
+              <button class="fb-btn" id="fb-scale-up" title="放大 8%">A+</button>
+              <button class="fb-btn" id="fb-locate" title="在左侧编辑器定位对应源码">源码</button>
+              <button class="fb-btn fb-danger" id="fb-reset" title="复原该块位置/大小/颜色">复原</button>
+            </div>
             <div class="render-overlay hidden" id="render-overlay">
               <div class="spinner"></div>
               <span>正在手写排版…</span>
@@ -122,10 +168,10 @@
         </div>
       </section>
 
-      <!-- 右栏：手写与排版参数面板 -->
+      <!-- 右栏：手写与多维笔迹参数面板 -->
       <aside class="pane pane-controls">
         <div class="pane-header">
-          <div class="pane-title">手写与纸张参数</div>
+          <div class="pane-title">纸张与多维笔迹参数</div>
           <button class="btn-mini" id="btn-reset-config" title="恢复默认参数">重置</button>
         </div>
 
@@ -165,27 +211,46 @@
             </div>
           </div>
 
-          <!-- 分组2：字体与墨水 -->
+          <!-- 分组2：字库、个人真迹与墨水 -->
           <div class="control-group">
-            <div class="group-title">字库与笔迹墨水</div>
+            <div class="group-title">字库、个人真迹与墨水</div>
 
             <div class="field-row">
-              <label for="cfg-font">手写字库</label>
+              <label for="cfg-font">基础手写字库</label>
               <select id="cfg-font" class="select-full"></select>
             </div>
 
             <div class="field-row">
-              <label>墨水颜色</label>
+              <div class="slider-head">
+                <label for="cfg-custom_glyph_set">个人高频真迹融合</label>
+                <button class="btn-mini btn-accent" id="btn-open-glyph-modal">采集/管理</button>
+              </div>
+              <select id="cfg-custom_glyph_set" class="select-full">
+                <option value="">未启用（仅用基础字库）</option>
+              </select>
+            </div>
+
+            <div class="field-row">
+              <label>全局主墨色</label>
               <div class="ink-swatches" id="ink-swatches">
                 <button class="swatch active" data-ink="black" style="--c:#0a0b0e" title="纯黑 0.5mm 中性笔"></button>
                 <button class="swatch" data-ink="charcoal" style="--c:#222428" title="柔和碳素黑"></button>
                 <button class="swatch" data-ink="blue_black" style="--c:#162240" title="蓝黑钢笔"></button>
-                <button class="swatch" data-ink="dark_blue" style="--c:#143078" title="深蓝水笔"></button>
+                <button class="swatch" data-ink="blue" style="--c:#184eb6" title="经典蓝笔"></button>
+                <button class="swatch" data-ink="red" style="--c:#be2026" title="批注红笔"></button>
                 <label class="swatch swatch-custom" title="自定义墨水颜色">
                   <input type="color" id="cfg-ink-custom" value="#0a0b0e" />
                   <span>+</span>
                 </label>
               </div>
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-head">
+                <label for="cfg-stroke_boldness">笔尖粗细（0.38mm ↔ 0.7mm）</label>
+                <span class="val" id="val-stroke_boldness">1.00</span>
+              </div>
+              <input type="range" id="cfg-stroke_boldness" min="0.70" max="1.45" step="0.05" value="1.00" />
             </div>
 
             <div class="slider-row">
@@ -197,9 +262,78 @@
             </div>
           </div>
 
-          <!-- 分组3：版式与字号 -->
+          <!-- 分组3：多维手写真实感微调（V1.2） -->
           <div class="control-group">
-            <div class="group-title">字号与版面间距</div>
+            <div class="group-title">字迹自然度精调（打破字体感）</div>
+
+            <div class="slider-row">
+              <div class="slider-head">
+                <label for="cfg-elastic_warp">字形微弹性形变（同字不同形）</label>
+                <span class="val" id="val-elastic_warp">0.55</span>
+              </div>
+              <input type="range" id="cfg-elastic_warp" min="0.00" max="1.50" step="0.05" value="0.55" />
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-head">
+                <label for="cfg-slant_bias">整体书写倾角（左倾 ↔ 右倾行书）</label>
+                <span class="val" id="val-slant_bias">0.0°</span>
+              </div>
+              <input type="range" id="cfg-slant_bias" min="-6.0" max="10.0" step="0.5" value="0.0" />
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-head">
+                <label for="cfg-chaos">全局随意度总倍率</label>
+                <span class="val" id="val-chaos">1.00</span>
+              </div>
+              <input type="range" id="cfg-chaos" min="0.00" max="2.20" step="0.05" value="1.00" />
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-head">
+                <label for="cfg-size_jitter">单字大小起伏</label>
+                <span class="val" id="val-size_jitter">1.00</span>
+              </div>
+              <input type="range" id="cfg-size_jitter" min="0.00" max="2.20" step="0.10" value="1.00" />
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-head">
+                <label for="cfg-angle_jitter">单字角度微抖</label>
+                <span class="val" id="val-angle_jitter">1.00</span>
+              </div>
+              <input type="range" id="cfg-angle_jitter" min="0.00" max="2.20" step="0.10" value="1.00" />
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-head">
+                <label for="cfg-line_wave">行基线波浪起伏</label>
+                <span class="val" id="val-line_wave">1.00</span>
+              </div>
+              <input type="range" id="cfg-line_wave" min="0.00" max="2.20" step="0.10" value="1.00" />
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-head">
+                <label for="cfg-ink_variation">笔压轻重浓淡变化</label>
+                <span class="val" id="val-ink_variation">1.00</span>
+              </div>
+              <input type="range" id="cfg-ink_variation" min="0.00" max="2.00" step="0.10" value="1.00" />
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-head">
+                <label for="cfg-typo_rate">拟真划错涂改彩蛋概率</label>
+                <span class="val" id="val-typo_rate">0.0%</span>
+              </div>
+              <input type="range" id="cfg-typo_rate" min="0.000" max="0.025" step="0.002" value="0.000" />
+            </div>
+          </div>
+
+          <!-- 分组4：版式与字号 -->
+          <div class="control-group">
+            <div class="group-title">字号、间距与编译选项</div>
 
             <div class="slider-row">
               <div class="slider-head">
@@ -239,19 +373,6 @@
               <label>上边距 <input type="number" id="cfg-margin_top" min="60" max="240" value="112" /></label>
               <label>下边距 <input type="number" id="cfg-margin_bottom" min="60" max="240" value="104" /></label>
             </div>
-          </div>
-
-          <!-- 分组4：手写自然度与公式 -->
-          <div class="control-group">
-            <div class="group-title">手写自然度与编译</div>
-
-            <div class="slider-row">
-              <div class="slider-head">
-                <label for="cfg-chaos">手写随意度（工整 ↔ 洒脱）</label>
-                <span class="val" id="val-chaos">1.00</span>
-              </div>
-              <input type="range" id="cfg-chaos" min="0.00" max="2.20" step="0.05" value="1.00" />
-            </div>
 
             <div class="field-row inline-seed">
               <label for="cfg-seed">随机种子</label>
@@ -274,6 +395,47 @@
         </div>
       </aside>
     </main>
+  </div>
+
+  <!-- 个人高频真迹采集工坊弹窗 -->
+  <div class="modal-backdrop hidden" id="glyph-modal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <div class="modal-title">个人高频真迹工坊（混合字库融合）</div>
+          <div class="modal-sub">手写 180 个高频汉字、数字与符号，其余生僻字自动用基础字库兜底</div>
+        </div>
+        <button class="btn-icon" id="btn-close-glyph-modal">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="modal-step">
+          <div class="step-num">1</div>
+          <div class="step-content">
+            <div class="step-title">下载标准 A4 真迹采集表（2 页共 180 格）</div>
+            <p class="step-desc">打印出来用黑笔手写，或直接导入 iPad / 平板手写后导出图片（四角黑块会自动用于拍照透视拉正）。</p>
+            <a class="btn btn-secondary" href="/api/glyphs/template" download>下载 A4 采集表 PDF</a>
+          </div>
+        </div>
+        <div class="modal-step">
+          <div class="step-num">2</div>
+          <div class="step-content">
+            <div class="step-title">上传填写后的采集表图片自动切图入库</div>
+            <div class="glyph-form">
+              <input type="text" id="glyph-pack-name" class="input-text" value="我的真迹" placeholder="真迹库名称" />
+              <select id="glyph-page-no" class="select-compact">
+                <option value="1">第 1 页（高频 90 汉字）</option>
+                <option value="2">第 2 页（数字/字母/符号）</option>
+              </select>
+              <label class="btn btn-primary">
+                <input type="file" id="file-glyph-upload" accept=".png,.jpg,.jpeg,.webp" hidden />
+                上传并提取真迹
+              </label>
+            </div>
+            <div id="glyph-upload-msg" class="step-desc" style="margin-top:8px;"></div>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- 底部浮现提示条 -->

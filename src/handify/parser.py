@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Markdown + 复杂理工科 LaTeX 编译器与 Token / Block 语义解析器。"""
+"""Markdown + 复杂理工科 LaTeX + 局部颜色/下划线富样式编译器与解析器。"""
 
 from __future__ import annotations
 
@@ -10,10 +10,12 @@ from typing import List, Optional, Tuple
 
 BITMAP_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
 
+INLINE_COLOR_TAGS = ("red", "blue", "black", "green", "purple", "crimson", "blue_black", "dark_blue")
+
 
 @dataclass
 class Token:
-    kind: str  # 'char', 'space', 'sub', 'sup', 'frac', 'sqrt', 'accent', 'bigop', 'delim', 'cases', 'matrix'
+    kind: str  # 'char', 'space', 'sub', 'sup', 'frac', 'sqrt', 'accent', 'bigop', 'delim', 'cases', 'matrix', 'style'
     text: str = ""
     accent: str = ""  # 'dot', 'ddot', 'bar', 'vec', 'hat'
     scale: float = 1.0
@@ -28,6 +30,9 @@ class Token:
     cases_rows: Optional[List[Tuple[List["Token"], List["Token"]]]] = None
     matrix_bracket: str = ""  # 'b' | 'p' | 'v' | 'B' | 'n'
     matrix_rows: Optional[List[List[List["Token"]]]] = None
+    # 局部文字样式扩展字段（颜色 / 下划线）
+    color: str = ""      # 空表示继承当前墨色；否则预设名或 #RRGGBB
+    underline: str = ""  # '' | 'single' | 'red' | 'wave'
 
 
 @dataclass
@@ -38,6 +43,9 @@ class Block:
     rows: Optional[List[List[str]]] = None
     svg_path: str = ""
     image_path: str = ""
+    block_id: int = 0
+    src_start_line: int = 1
+    src_end_line: int = 1
 
 
 LATEX_SYMBOLS = {
@@ -111,12 +119,81 @@ def _read_braced_from(text: str, idx: int) -> Tuple[str, int]:
     return text[start:], n
 
 
-def parse_inline(line: str, scale: float = 1.0) -> List[Token]:
-    """解析行内结构化排版标记（上下标、分式、根号、顶标、大型算子、自适应括号、方程组与矩阵）。"""
+def _match_inline_style_tag(line: str, i: int) -> Optional[Tuple[str, str, float, str, int]]:
+    """
+    匹配行内样式标记，返回 (color, underline, scale_mult, inner_text, next_idx)。
+    支持：[red]...[/red], [blue]...[/blue], [color=#hex]...[/color],
+          [u]...[/u], [ru]...[/ru], [wave]...[/wave], [size=1.2]...[/size]
+    """
+    if line[i] != "[":
+        return None
+
+    # 1. 颜色标签 [red]...[/red] 等
+    for cname in INLINE_COLOR_TAGS:
+        open_tag = f"[{cname}]"
+        if line.startswith(open_tag, i):
+            close_tag = f"[/{cname}]"
+            end_idx = line.find(close_tag, i + len(open_tag))
+            if end_idx != -1:
+                return cname, "", 1.0, line[i + len(open_tag) : end_idx], end_idx + len(close_tag)
+
+    # 2. 自定义颜色 [color=#RRGGBB]...[/color]
+    m_col = re.match(r"\[color=([#a-zA-Z0-9_]+)\]", line[i:])
+    if m_col:
+        close_tag = "[/color]"
+        start_inner = i + m_col.end()
+        end_idx = line.find(close_tag, start_inner)
+        if end_idx != -1:
+            return m_col.group(1), "", 1.0, line[start_inner:end_idx], end_idx + len(close_tag)
+
+    # 3. 下划线 / 重点红线 / 波浪线
+    for tag_name, ul_kind in (("u", "single"), ("ru", "red"), ("wave", "wave")):
+        open_tag = f"[{tag_name}]"
+        if line.startswith(open_tag, i):
+            close_tag = f"[/{tag_name}]"
+            end_idx = line.find(close_tag, i + len(open_tag))
+            if end_idx != -1:
+                return "", ul_kind, 1.0, line[i + len(open_tag) : end_idx], end_idx + len(close_tag)
+
+    # 4. 局部字号 [size=1.2]...[/size]
+    m_sz = re.match(r"\[size=([0-9.]+)\]", line[i:])
+    if m_sz:
+        close_tag = "[/size]"
+        start_inner = i + m_sz.end()
+        end_idx = line.find(close_tag, start_inner)
+        if end_idx != -1:
+            try:
+                mult = max(0.65, min(1.8, float(m_sz.group(1))))
+            except ValueError:
+                mult = 1.0
+            return "", "", mult, line[start_inner:end_idx], end_idx + len(close_tag)
+
+    return None
+
+
+def parse_inline(
+    line: str, scale: float = 1.0, active_color: str = "", active_underline: str = ""
+) -> List[Token]:
+    """解析行内结构化排版标记与局部颜色/下划线样式。"""
     tokens: List[Token] = []
     i, n = 0, len(line)
 
     while i < n:
+        # 局部样式标签（展开为扁平带样式子 Token，确保折行器 wrap_tokens 可自然跨行折断！）
+        if line[i] == "[":
+            matched = _match_inline_style_tag(line, i)
+            if matched is not None:
+                c_tag, ul_tag, sc_mult, inner_s, nxt = matched
+                child_toks = parse_inline(
+                    inner_s,
+                    scale=scale * sc_mult,
+                    active_color=c_tag or active_color,
+                    active_underline=ul_tag or active_underline,
+                )
+                tokens.extend(child_toks)
+                i = nxt
+                continue
+
         if line.startswith(r"\hcases{", i):
             nrows_s, nxt = _read_braced_from(line, i + 7)
             nrows = int(nrows_s) if nrows_s.isdigit() else 0
@@ -126,11 +203,16 @@ def parse_inline(line: str, scale: float = 1.0) -> List[Token]:
                 right_s, nxt = _read_braced_from(line, nxt)
                 c_rows.append(
                     (
-                        parse_inline(left_s, scale * 0.90),
-                        parse_inline(right_s, scale * 0.88) if right_s else [],
+                        parse_inline(left_s, scale * 0.90, active_color, active_underline),
+                        parse_inline(right_s, scale * 0.88, active_color, active_underline) if right_s else [],
                     )
                 )
-            tokens.append(Token(kind="cases", scale=scale, cases_rows=c_rows))
+            tokens.append(
+                Token(
+                    kind="cases", scale=scale, cases_rows=c_rows,
+                    color=active_color, underline=active_underline,
+                )
+            )
             i = nxt
             continue
 
@@ -145,9 +227,14 @@ def parse_inline(line: str, scale: float = 1.0) -> List[Token]:
                 row_cells: List[List[Token]] = []
                 for _ in range(ncols):
                     cell_s, nxt = _read_braced_from(line, nxt)
-                    row_cells.append(parse_inline(cell_s, scale * 0.88))
+                    row_cells.append(parse_inline(cell_s, scale * 0.88, active_color, active_underline))
                 m_rows.append(row_cells)
-            tokens.append(Token(kind="matrix", scale=scale, matrix_bracket=btype or "b", matrix_rows=m_rows))
+            tokens.append(
+                Token(
+                    kind="matrix", scale=scale, matrix_bracket=btype or "b", matrix_rows=m_rows,
+                    color=active_color, underline=active_underline,
+                )
+            )
             i = nxt
             continue
 
@@ -157,11 +244,9 @@ def parse_inline(line: str, scale: float = 1.0) -> List[Token]:
             inner_s, nxt = _read_braced_from(line, nxt)
             tokens.append(
                 Token(
-                    kind="delim",
-                    scale=scale,
-                    left_delim=ld,
-                    right_delim=rd,
-                    children=parse_inline(inner_s, scale),
+                    kind="delim", scale=scale, left_delim=ld, right_delim=rd,
+                    children=parse_inline(inner_s, scale, active_color, active_underline),
+                    color=active_color, underline=active_underline,
                 )
             )
             i = nxt
@@ -173,11 +258,10 @@ def parse_inline(line: str, scale: float = 1.0) -> List[Token]:
             up_s, nxt = _read_braced_from(line, nxt)
             tokens.append(
                 Token(
-                    kind="bigop",
-                    text=op_s,
-                    scale=scale,
-                    lower=parse_inline(low_s, scale * 0.62) if low_s else [],
-                    upper=parse_inline(up_s, scale * 0.62) if up_s else [],
+                    kind="bigop", text=op_s, scale=scale,
+                    lower=parse_inline(low_s, scale * 0.62, active_color, "") if low_s else [],
+                    upper=parse_inline(up_s, scale * 0.62, active_color, "") if up_s else [],
+                    color=active_color, underline=active_underline,
                 )
             )
             i = nxt
@@ -188,10 +272,10 @@ def parse_inline(line: str, scale: float = 1.0) -> List[Token]:
             den_s, nxt = _read_braced_from(line, nxt)
             tokens.append(
                 Token(
-                    kind="frac",
-                    scale=scale,
-                    num=parse_inline(num_s, scale * 0.78),
-                    den=parse_inline(den_s, scale * 0.78),
+                    kind="frac", scale=scale,
+                    num=parse_inline(num_s, scale * 0.78, active_color, ""),
+                    den=parse_inline(den_s, scale * 0.78, active_color, ""),
+                    color=active_color, underline=active_underline,
                 )
             )
             i = nxt
@@ -200,7 +284,11 @@ def parse_inline(line: str, scale: float = 1.0) -> List[Token]:
         if line.startswith(r"\sqrt{", i):
             inner_s, nxt = _read_braced_from(line, i + 5)
             tokens.append(
-                Token(kind="sqrt", scale=scale, children=parse_inline(inner_s, scale * 0.96))
+                Token(
+                    kind="sqrt", scale=scale,
+                    children=parse_inline(inner_s, scale * 0.96, active_color, ""),
+                    color=active_color, underline=active_underline,
+                )
             )
             i = nxt
             continue
@@ -212,10 +300,9 @@ def parse_inline(line: str, scale: float = 1.0) -> List[Token]:
                 inner_s, nxt = _read_braced_from(line, i + len(prefix) - 1)
                 tokens.append(
                     Token(
-                        kind="accent",
-                        accent=acc_name,
-                        scale=scale,
-                        children=parse_inline(inner_s, scale),
+                        kind="accent", accent=acc_name, scale=scale,
+                        children=parse_inline(inner_s, scale, active_color, ""),
+                        color=active_color, underline=active_underline,
                     )
                 )
                 i = nxt
@@ -226,29 +313,49 @@ def parse_inline(line: str, scale: float = 1.0) -> List[Token]:
 
         if line.startswith("_{", i):
             sub_s, nxt = _read_braced_from(line, i + 1)
-            tokens.append(Token(kind="sub", scale=scale * 0.62, children=parse_inline(sub_s, scale * 0.62)))
+            tokens.append(
+                Token(
+                    kind="sub", scale=scale * 0.62,
+                    children=parse_inline(sub_s, scale * 0.62, active_color, ""),
+                    color=active_color, underline=active_underline,
+                )
+            )
             i = nxt
             continue
 
         if line.startswith("^{", i):
             sup_s, nxt = _read_braced_from(line, i + 1)
-            tokens.append(Token(kind="sup", scale=scale * 0.62, children=parse_inline(sup_s, scale * 0.62)))
+            tokens.append(
+                Token(
+                    kind="sup", scale=scale * 0.62,
+                    children=parse_inline(sup_s, scale * 0.62, active_color, ""),
+                    color=active_color, underline=active_underline,
+                )
+            )
             i = nxt
             continue
 
         ch = line[i]
-        tokens.append(Token(kind="space" if ch == " " else "char", text=ch, scale=scale))
+        tokens.append(
+            Token(
+                kind="space" if ch == " " else "char",
+                text=ch,
+                scale=scale,
+                color=active_color,
+                underline=active_underline,
+            )
+        )
         i += 1
     return tokens
 
 
 def convert_math_slashes_to_frac(expr: str) -> str:
-    """将数学斜杠分数 A/B 自动转为竖式 \\frac{A}{B}，同时保护物理单位、指数、内部宏与文字选项斜杠。"""
+    """将数学斜杠分数 A/B 自动转为竖式 \\frac{A}{B}，同时保护物理单位、样式闭标签、指数与内部宏。"""
     if "/" not in expr:
         return expr
     protected: List[str] = []
     unit_pat = re.compile(
-        r"(?:\[/?(?:h1|h2|eq|table|svg)\]|"
+        r"(?:\[/?(?:h1|h2|eq|table|svg|red|blue|black|green|purple|crimson|blue_black|dark_blue|color|u|ru|wave|size)(?:=[^\]]+)?\]|"
         r"km/h|m/s\^\{?2\}?|m/s|r/min|kN/m|N/m|N/rad|kW/t|L/100\s*km|kg/L|kg/m\^\{?3\}?|"
         r"g/\(kW\s*·\s*h\)|N\s*·\s*s/m|N\s*·\s*m/t|s\^\{?2\}?/m\^\{?2\}?|N/\(°\)|rad/s|"
         r"g\s*CO_\{?2\}?/km|g\s*CO_\{?2\}?/mile|CO_\{?2\}?/km|CO_\{?2\}?/mile|"
@@ -262,7 +369,6 @@ def convert_math_slashes_to_frac(expr: str) -> str:
 
     s = unit_pat.sub(_prot, expr)
 
-    # 保护内部结构化宏及指数块，避免外层斜杠扫描破坏嵌套环境
     out, i, n = [], 0, len(s)
     while i < n:
         matched_macro = False
@@ -389,7 +495,6 @@ def convert_math_slashes_to_frac(expr: str) -> str:
 
 
 def _split_top_level(text: str, sep: str) -> List[str]:
-    """在环境深度和花括号深度均为 0 时按 sep 拆分（避免切坏嵌套矩阵/方程组）。"""
     parts: List[str] = []
     buf: List[str] = []
     i, n = 0, len(text)
@@ -422,7 +527,6 @@ def _split_top_level(text: str, sep: str) -> List[str]:
 
 
 def _compile_structured_envs(expr: str, auto_frac: bool) -> Tuple[str, List[str]]:
-    """提取并递归编译 \\begin{cases} 与 \\begin{*matrix} 环境，返回 (带占位符文本, 编译结果列表)。"""
     compiled: List[str] = []
     target_envs = ("cases", "bmatrix", "pmatrix", "vmatrix", "Bmatrix", "matrix")
 
@@ -491,7 +595,6 @@ def _compile_structured_envs(expr: str, auto_frac: bool) -> Tuple[str, List[str]
 
 
 def _compile_left_right_delims(s: str) -> str:
-    """将配对的 \\left( ... \\right) 等自适应括号编译为 \\hdelim{L}{R}{inner}。"""
     def read_delim(text: str, pos: int) -> Tuple[str, int]:
         while pos < len(text) and text[pos] == " ":
             pos += 1
@@ -508,20 +611,16 @@ def _compile_left_right_delims(s: str) -> str:
             return ch, pos + 1
         return ".", pos
 
-    # 由内向外配对替换，天然支持多层嵌套 \left ... \right
     for _ in range(20):
-        # 寻找最右侧的 \left（最内层）
         l_idx = s.rfind(r"\left")
         if l_idx == -1:
             break
-        # 确认不是 \leftarrow 等其他命令
         after_l = l_idx + 5
         if after_l < len(s) and s[after_l].isalpha():
             break
         ld, content_start = read_delim(s, after_l)
         r_idx = s.find(r"\right", content_start)
         if r_idx == -1:
-            # 找不到配对 \right，剥离孤立 \left
             s = s[:l_idx] + ("" if ld == "." else ld) + s[content_start:]
             continue
         rd, after_r = read_delim(s, r_idx + 6)
@@ -533,7 +632,6 @@ def _compile_left_right_delims(s: str) -> str:
 
 
 def _compile_bigops(s: str) -> str:
-    """将带上下限的 ∫ / ∬ / ∮ / ∑ / ∏ / lim 编译为 \\hbigop{OP}{LOWER}{UPPER}。"""
     ops = ("lim", "∬", "∮", "∫", "∑", "∏")
     out: List[str] = []
     i, n = 0, len(s)
@@ -541,7 +639,6 @@ def _compile_bigops(s: str) -> str:
         matched_op = None
         for op in ops:
             if s.startswith(op, i):
-                # 避免把单词里的 lim 误匹配（如 limit）
                 if op == "lim":
                     prev_ok = (i == 0) or (not s[i - 1].isalpha())
                     next_pos = i + 3
@@ -583,13 +680,10 @@ def _compile_bigops(s: str) -> str:
 
 
 def convert_latex_expr(expr: str, auto_frac: bool = True) -> str:
-    """将完整 LaTeX 数学表达式（含矩阵、方程组、积分上下限、自适应括号）编译为内部排版标记。"""
+    """将完整 LaTeX 数学表达式编译为内部排版标记。"""
     s = expr.strip().replace(r"\dfrac", r"\frac").replace(r"\tfrac", r"\frac")
-
-    # 1. 先提取并递归编译 cases / *matrix 环境
     s, env_compiled = _compile_structured_envs(s, auto_frac=auto_frac)
 
-    # 2. 剥离字体/文本包装命令
     for wrapper in (r"\mathrm", r"\text", r"\mathbf", r"\boldsymbol", r"\operatorname", r"\mathbb"):
         while wrapper + "{" in s:
             idx = s.find(wrapper + "{")
@@ -598,28 +692,23 @@ def convert_latex_expr(expr: str, auto_frac: bool = True) -> str:
     s = re.sub(r"\\(?:mathrm|text|mathbf|boldsymbol)\s+", "", s)
     s = re.sub(r"\\(ddot|dot|bar|vec|hat)\s*([A-Za-z]|\\[A-Za-z]+)", r"\\\1{\2}", s)
 
-    # 3. 保留 \left/\right 供下一步处理，先编译常见符号
     for cmd in sorted(LATEX_SYMBOLS.keys(), key=len, reverse=True):
         if cmd[1:].isalpha():
             s = re.sub(re.escape(cmd) + r"(?![A-Za-z])", LATEX_SYMBOLS[cmd], s)
         else:
             s = s.replace(cmd, LATEX_SYMBOLS[cmd])
 
-    # 4. 归一化单字符上下标为花括号形式
     s = s.replace("^{°}", "°").replace("^°", "°")
     s = re.sub(r"_([A-Za-z0-9αβγδεζηθλμπρσφχψωΔΩ∞])", r"_{\1}", s)
     s = re.sub(r"\^([A-Za-z0-9αβγδεζηθλμπρσφχψωΔΩ∞′])", r"^{\1}", s)
 
-    # 5. 编译积分/求和/极限上下限与自适应括号
     s = _compile_bigops(s)
     s = _compile_left_right_delims(s)
 
-    # 6. 减号排版规范
     s = re.sub(r"(?<=[\{\(=,^_])-|^-", "−", s)
     s = re.sub(r"(?<![\{\(=,^_])\s*-\s*", " − ", s)
     s = re.sub(r"[ \t]{2,}", " ", s).strip()
 
-    # 7. 回填递归编译好的结构化环境
     for slot in range(len(env_compiled) - 1, -1, -1):
         s = s.replace(f"\x01E{slot}\x01", env_compiled[slot])
 
@@ -627,7 +716,7 @@ def convert_latex_expr(expr: str, auto_frac: bool = True) -> str:
 
 
 def convert_markdown_inline(text: str, auto_frac: bool = True) -> str:
-    """编译行内 Markdown 语法与 $...$ 公式。"""
+    """编译行内 Markdown 语法与 $...$ 公式，同时保留 [red]/[blue]/[u] 等局部样式标签。"""
     s = text.strip()
     s = re.sub(r"\[\[[^\]|]+\|([^\]]+)\]\]", r"\1", s)
     s = re.sub(r"\[\[([^\]]+)\]\]", r"\1", s)
@@ -640,7 +729,6 @@ def convert_markdown_inline(text: str, auto_frac: bool = True) -> str:
 
 
 def _split_block_equations(math_raw: str) -> List[str]:
-    """拆分 $$...$$ 中的多行对齐公式，同时保护内部 cases/matrix 环境的 \\\\ 不被切开。"""
     unwrapped = re.sub(r"\\begin\{aligned\*?\}|\\end\{aligned\*?\}", "", math_raw)
     unwrapped = re.sub(r"\\begin\{align\*?\}|\\end\{align\*?\}", "", unwrapped)
     lines = _split_top_level(unwrapped, r"\\")
@@ -649,7 +737,6 @@ def _split_block_equations(math_raw: str) -> List[str]:
         cleaned = ln.strip().rstrip(",，.")
         if not cleaned:
             continue
-        # 仅当该行不含 cases/matrix 环境时去掉对齐用的 &
         if not re.search(r"\\begin\{(?:cases|[bpvB]?matrix)\}", cleaned):
             cleaned = cleaned.replace("&", "")
         results.append(cleaned)
@@ -659,41 +746,51 @@ def _split_block_equations(math_raw: str) -> List[str]:
 def parse_markdown_to_blocks(
     md_text: str, asset_dir: str = "", auto_frac: bool = True
 ) -> List[Block]:
-    """将完整 Markdown/纯文本解析为渲染块序列（含公式、表格、SVG 与位图插图）。"""
+    """将完整 Markdown/纯文本解析为带稳定 block_id 与源码行号的渲染块序列。"""
     normalized = preprocess_ai_markdown(md_text)
     blocks: List[Block] = []
     lines = normalized.splitlines()
     i, n = 0, len(lines)
+    next_bid = 0
+
+    def add_block(blk: Block):
+        nonlocal next_bid
+        if blk.kind != "gap":
+            blk.block_id = next_bid
+            next_bid += 1
+        blocks.append(blk)
 
     while i < n:
+        start_ln = i + 1
         raw = lines[i].rstrip()
         s = raw.strip()
         if not s:
-            blocks.append(Block(kind="gap"))
+            add_block(Block(kind="gap", src_start_line=start_ln, src_end_line=start_ln))
             i += 1
             continue
         if s == "---" or s == "***":
             i += 1
             continue
         if s.startswith("# "):
-            blocks.append(Block(kind="h1", text=convert_markdown_inline(s[2:], auto_frac=auto_frac)))
+            add_block(Block(kind="h1", text=convert_markdown_inline(s[2:], auto_frac=auto_frac), src_start_line=start_ln, src_end_line=start_ln))
             i += 1
             continue
         if s.startswith("## "):
-            blocks.append(Block(kind="h1", text=convert_markdown_inline(s[3:], auto_frac=auto_frac)))
+            add_block(Block(kind="h1", text=convert_markdown_inline(s[3:], auto_frac=auto_frac), src_start_line=start_ln, src_end_line=start_ln))
             i += 1
             continue
         if s.startswith("### "):
-            blocks.append(Block(kind="h2", text=convert_markdown_inline(s[4:], auto_frac=auto_frac)))
+            add_block(Block(kind="h2", text=convert_markdown_inline(s[4:], auto_frac=auto_frac), src_start_line=start_ln, src_end_line=start_ln))
             i += 1
             continue
         if s.startswith("#### "):
-            blocks.append(Block(kind="h2", text=convert_markdown_inline(s[5:], auto_frac=auto_frac)))
+            add_block(Block(kind="h2", text=convert_markdown_inline(s[5:], auto_frac=auto_frac), src_start_line=start_ln, src_end_line=start_ln))
             i += 1
             continue
         if s.startswith("$$"):
             if s.endswith("$$") and len(s) > 4:
                 math_raw = s[2:-2].strip()
+                end_ln = start_ln
                 i += 1
             else:
                 buf = [s[2:].strip()] if len(s) > 2 else []
@@ -706,9 +803,10 @@ def parse_markdown_to_blocks(
                     if tail:
                         buf.append(tail)
                     i += 1
+                end_ln = i
                 math_raw = "\n".join(buf)
             for ep in _split_block_equations(math_raw):
-                blocks.append(Block(kind="eq", text=convert_latex_expr(ep, auto_frac=auto_frac)))
+                add_block(Block(kind="eq", text=convert_latex_expr(ep, auto_frac=auto_frac), src_start_line=start_ln, src_end_line=end_ln))
             continue
         if s.startswith("|") and s.endswith("|"):
             rows: List[List[str]] = []
@@ -718,7 +816,7 @@ def parse_markdown_to_blocks(
                     rows.append([convert_markdown_inline(c, auto_frac=auto_frac) for c in cells])
                 i += 1
             if rows:
-                blocks.append(Block(kind="table", rows=rows))
+                add_block(Block(kind="table", rows=rows, src_start_line=start_ln, src_end_line=i))
             continue
         m_img = re.match(r"!\[[^\]]*\]\(([^)]+)\)", s)
         if m_img:
@@ -726,30 +824,32 @@ def parse_markdown_to_blocks(
             low_ref = img_ref.lower()
             img_full = img_ref if os.path.isabs(img_ref) else os.path.join(asset_dir, img_ref)
             if low_ref.endswith(".svg"):
-                blocks.append(Block(kind="svg", svg_path=img_full))
+                add_block(Block(kind="svg", svg_path=img_full, src_start_line=start_ln, src_end_line=start_ln))
                 i += 1
                 continue
             if low_ref.endswith(BITMAP_EXTS):
-                blocks.append(Block(kind="image", image_path=img_full))
+                add_block(Block(kind="image", image_path=img_full, src_start_line=start_ln, src_end_line=start_ln))
                 i += 1
                 continue
         if s.startswith("> "):
-            blocks.append(Block(kind="p", text=convert_markdown_inline(s[2:], auto_frac=auto_frac), indent_level=0))
+            add_block(Block(kind="p", text=convert_markdown_inline(s[2:], auto_frac=auto_frac), indent_level=0, src_start_line=start_ln, src_end_line=start_ln))
             i += 1
             continue
         m_ul = re.match(r"^(\s*)[-*]\s+(.*)$", raw)
         if m_ul:
-            blocks.append(
+            add_block(
                 Block(
                     kind="p",
                     text="• " + convert_markdown_inline(m_ul.group(2), auto_frac=auto_frac),
                     indent_level=1 if len(m_ul.group(1)) >= 2 else 0,
+                    src_start_line=start_ln,
+                    src_end_line=start_ln,
                 )
             )
             i += 1
             continue
         lead = 1 if (len(raw) - len(raw.lstrip(" "))) >= 2 else 0
-        blocks.append(Block(kind="p", text=convert_markdown_inline(s, auto_frac=auto_frac), indent_level=lead))
+        add_block(Block(kind="p", text=convert_markdown_inline(s, auto_frac=auto_frac), indent_level=lead, src_start_line=start_ln, src_end_line=start_ln))
         i += 1
     return blocks
 
