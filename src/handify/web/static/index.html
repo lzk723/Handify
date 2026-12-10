@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Handify Studio · 理工科手写体作业工作台</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 顶部工具栏 -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
+            <path d="m15 5 4 4" />
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">Handify Studio <span id="app-version" class="version-badge">v1.0.0</span></div>
+          <div class="brand-sub">Markdown / LaTeX 公式 · 本地高保真手写扫描工作台</div>
+        </div>
+      </div>
+
+      <div class="preset-strip" id="preset-strip" title="一键切换常用风格预设"></div>
+
+      <div class="topbar-actions">
+        <label class="btn btn-ghost" title="导入本地 .md 或 .txt 文件">
+          <input type="file" id="file-md-input" accept=".md,.txt,.markdown" hidden />
+          导入文稿
+        </label>
+        <label class="btn btn-ghost" title="上传 .svg 矢量示意图并在文中引用">
+          <input type="file" id="file-svg-input" accept=".svg" hidden />
+          上传 SVG
+        </label>
+        <div class="divider-v"></div>
+        <button class="btn btn-secondary" id="btn-export-png" title="导出当前预览页 200 DPI 高清 PNG">导出 PNG</button>
+        <button class="btn btn-secondary" id="btn-export-zip" title="将全部页面打包为 200 DPI 高清 PNG 压缩包">打包 ZIP</button>
+        <button class="btn btn-primary" id="btn-export-pdf" title="将全部页面导出为合并高清 PDF">导出 PDF</button>
+      </div>
+    </header>
+
+    <!-- 三栏主工作区 -->
+    <main class="workspace">
+      <!-- 左栏：Markdown 与公式编辑器 -->
+      <section class="pane pane-editor" id="editor-dropzone">
+        <div class="pane-header">
+          <div class="pane-title">文稿编辑 <span class="hint-tag">支持拖拽 .md / 粘贴 AI 公式</span></div>
+          <div class="editor-head-actions">
+            <label class="toggle-chip" title="按 Markdown 二级标题 (## ) 拆分为独立题目分页">
+              <input type="checkbox" id="chk-split-h2" />
+              <span>按 ## 拆题</span>
+            </label>
+            <button class="btn-mini" id="btn-load-sample" title="恢复内置示例文稿">示例</button>
+            <button class="btn-mini" id="btn-clear-editor" title="清空编辑区">清空</button>
+          </div>
+        </div>
+
+        <div class="snippet-bar">
+          <span class="snippet-label">快捷插入：</span>
+          <button class="chip" data-snippet="$$\n\n$$">块级公式</button>
+          <button class="chip" data-snippet="\frac{a}{b}">竖式分式</button>
+          <button class="chip" data-snippet="\sqrt{x}">根号</button>
+          <button class="chip" data-snippet="\dot{x}">导数点</button>
+          <button class="chip" data-snippet="\vec{F}">矢量</button>
+          <button class="chip" data-snippet="| 物理量 | 公式 | 说明 |\n| --- | --- | --- |\n| 符号 | $x$ | 描述 |\n">手绘表格</button>
+        </div>
+
+        <textarea
+          id="md-editor"
+          class="md-textarea"
+          spellcheck="false"
+          placeholder="在此输入或粘贴 Markdown / 纯文本作业内容，支持 $...$、$$...$$、\(...\)、\[...\] 数学公式、表格与 SVG 简图...&#10;&#10;提示：可直接把本地 .md / .txt 文件拖进这里，按 Ctrl + Enter 立即刷新预览。"
+        ></textarea>
+
+        <div class="editor-footer">
+          <span id="editor-stats">0 字 · 0 行</span>
+          <div class="editor-footer-right">
+            <input type="text" id="export-filename" class="filename-input" value="手写作业" title="导出文件名前缀" placeholder="导出文件名" />
+            <button class="btn-mini btn-accent" id="btn-render-now" title="快捷键 Ctrl + Enter">立即渲染</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 中栏：A4 纸张实时画布 -->
+      <section class="pane pane-preview">
+        <div class="preview-toolbar">
+          <div class="preview-nav">
+            <select id="doc-select" class="select-compact hidden" title="切换拆分后的题目"></select>
+            <button class="btn-icon" id="btn-prev-page" title="上一页">‹</button>
+            <span class="page-indicator" id="page-indicator">第 1 / 1 页</span>
+            <button class="btn-icon" id="btn-next-page" title="下一页">›</button>
+          </div>
+
+          <div class="preview-tools">
+            <div class="zoom-group">
+              <button class="btn-mini" data-zoom="fit">适应</button>
+              <button class="btn-mini" data-zoom="0.75">75%</button>
+              <button class="btn-mini" data-zoom="1">100%</button>
+              <button class="btn-mini" data-zoom="1.35">135%</button>
+            </div>
+            <label class="toggle-chip" title="极速预览跳过重度全图噪点以秒出结果；关闭可查看完整 200 DPI 颗粒质感">
+              <input type="checkbox" id="chk-fast-preview" checked />
+              <span>极速预览</span>
+            </label>
+            <button class="btn-mini" id="btn-reroll-seed" title="随机更换书写微扰种子，重新排布字迹">🎲 换笔迹</button>
+            <span class="latency-pill" id="render-status">就绪</span>
+          </div>
+        </div>
+
+        <div class="canvas-stage" id="canvas-stage">
+          <div class="paper-frame" id="paper-frame">
+            <img id="preview-img" alt="A4 手写预览页" />
+            <div class="render-overlay hidden" id="render-overlay">
+              <div class="spinner"></div>
+              <span>正在手写排版…</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 右栏：手写与排版参数面板 -->
+      <aside class="pane pane-controls">
+        <div class="pane-header">
+          <div class="pane-title">手写与纸张参数</div>
+          <button class="btn-mini" id="btn-reset-config" title="恢复默认参数">重置</button>
+        </div>
+
+        <div class="controls-scroll">
+          <!-- 分组1：纸张与质感 -->
+          <div class="control-group">
+            <div class="group-title">纸张与画面质感</div>
+
+            <div class="paper-cards" id="paper-cards">
+              <button class="paper-card active" data-paper="blank">
+                <span class="paper-thumb paper-thumb-blank"></span>
+                <span>纯白 A4</span>
+              </button>
+              <button class="paper-card" data-paper="lined">
+                <span class="paper-thumb paper-thumb-lined"></span>
+                <span>横线作业纸</span>
+              </button>
+              <button class="paper-card" data-paper="grid">
+                <span class="paper-thumb paper-thumb-grid"></span>
+                <span>5mm 方格</span>
+              </button>
+            </div>
+
+            <label class="switch-row" id="snap-lines-row">
+              <span>横线纸基线自动踩线</span>
+              <input type="checkbox" id="cfg-snap_to_lines" checked />
+            </label>
+
+            <div class="field-row">
+              <label for="cfg-postprocess">画面质感预设</label>
+              <select id="cfg-postprocess" class="select-full">
+                <option value="scan">干净扫描件（默认 · 自然光影）</option>
+                <option value="camscanner">扫描全能王风（高对比锐化）</option>
+                <option value="photo">桌面手机实拍（台灯暖光微斜）</option>
+                <option value="none">原始纯净底图（无噪点滤镜）</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- 分组2：字体与墨水 -->
+          <div class="control-group">
+            <div class="group-title">字库与笔迹墨水</div>
+
+            <div class="field-row">
+              <label for="cfg-font">手写字库</label>
+              <select id="cfg-font" class="select-full"></select>
+            </div>
+
+            <div class="field-row">
+              <label>墨水颜色</label>
+              <div class="ink-swatches" id="ink-swatches">
+                <button class="swatch active" data-ink="black" style="--c:#0a0b0e" title="纯黑 0.5mm 中性笔"></button>
+                <button class="swatch" data-ink="charcoal" style="--c:#222428" title="柔和碳素黑"></button>
+                <button class="swatch" data-ink="blue_black" style="--c:#162240" title="蓝黑钢笔"></button>
+                <button class="swatch" data-ink="dark_blue" style="--c:#143078" title="深蓝水笔"></button>
+                <label class="swatch swatch-custom" title="自定义墨水颜色">
+                  <input type="color" id="cfg-ink-custom" value="#0a0b0e" />
+                  <span>+</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-head">
+                <label for="cfg-ink_density">墨迹浓淡</label>
+                <span class="val" id="val-ink_density">1.00</span>
+              </div>
+              <input type="range" id="cfg-ink_density" min="0.70" max="1.30" step="0.02" value="1.00" />
+            </div>
+          </div>
+
+          <!-- 分组3：版式与字号 -->
+          <div class="control-group">
+            <div class="group-title">字号与版面间距</div>
+
+            <div class="slider-row">
+              <div class="slider-head">
+                <label for="cfg-font_size">基准字号</label>
+                <span class="val" id="val-font_size">40.5</span>
+              </div>
+              <input type="range" id="cfg-font_size" min="28" max="54" step="0.5" value="40.5" />
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-head">
+                <label for="cfg-line_spacing">行距 / 横线间距</label>
+                <span class="val" id="val-line_spacing">58</span>
+              </div>
+              <input type="range" id="cfg-line_spacing" min="46" max="84" step="1" value="58" />
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-head">
+                <label for="cfg-word_spacing">字间距微调</label>
+                <span class="val" id="val-word_spacing">-0.6</span>
+              </div>
+              <input type="range" id="cfg-word_spacing" min="-4" max="8" step="0.2" value="-0.6" />
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-head">
+                <label for="cfg-aspect_x">字形宽窄（修长 ↔ 圆润）</label>
+                <span class="val" id="val-aspect_x">0.94</span>
+              </div>
+              <input type="range" id="cfg-aspect_x" min="0.82" max="1.12" step="0.01" value="0.94" />
+            </div>
+
+            <div class="margin-grid">
+              <label>左边距 <input type="number" id="cfg-margin_left" min="60" max="240" value="128" /></label>
+              <label>右边距 <input type="number" id="cfg-margin_right" min="60" max="240" value="112" /></label>
+              <label>上边距 <input type="number" id="cfg-margin_top" min="60" max="240" value="112" /></label>
+              <label>下边距 <input type="number" id="cfg-margin_bottom" min="60" max="240" value="104" /></label>
+            </div>
+          </div>
+
+          <!-- 分组4：手写自然度与公式 -->
+          <div class="control-group">
+            <div class="group-title">手写自然度与编译</div>
+
+            <div class="slider-row">
+              <div class="slider-head">
+                <label for="cfg-chaos">手写随意度（工整 ↔ 洒脱）</label>
+                <span class="val" id="val-chaos">1.00</span>
+              </div>
+              <input type="range" id="cfg-chaos" min="0.00" max="2.20" step="0.05" value="1.00" />
+            </div>
+
+            <div class="field-row inline-seed">
+              <label for="cfg-seed">随机种子</label>
+              <input type="number" id="cfg-seed" value="2026" class="input-seed" />
+            </div>
+
+            <label class="switch-row">
+              <span>数学斜杠自动转竖式分式</span>
+              <input type="checkbox" id="cfg-auto_frac" checked />
+            </label>
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- 底部浮现提示条 -->
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

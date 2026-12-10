@@ -1,0 +1,8 @@
+pillow>=10.0.0
+numpy>=1.24.0
+pymupdf>=1.24.0
+fastapi>=0.115.0
+uvicorn>=0.30.0
+python-multipart>=0.0.9
+# 可选：用于 run_studio.py --mode desktop 独立原生桌面窗口模式
+pywebview>=5.0.0
