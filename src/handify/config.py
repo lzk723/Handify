@@ -15,13 +15,19 @@ CUSTOM_GLYPH_DIR = os.path.join(PROJECT_ROOT, "assets", "custom_glyphs")
 
 FONT_PRESETS: Dict[str, str] = {
     "yozai": os.path.join(FONT_DIR, "Yozai-Regular.ttf"),
+    "honglei": os.path.join(FONT_DIR, "HongLeiBanShu.ttf"),
+    "shoushu": os.path.join(FONT_DIR, "ShouShuTi.ttf"),
+    "qiuhong": os.path.join(FONT_DIR, "SlideQiuhong.ttf"),
     "longcang": os.path.join(FONT_DIR, "LongCang-Regular.ttf"),
     "wenkai": os.path.join(FONT_DIR, "LXGWWenKai-Regular.ttf"),
 }
 
 FONT_LABELS: Dict[str, str] = {
     "yozai": "悠哉手写体（默认 · 清晰工整）",
-    "longcang": "龙藏手写体（行楷风 · 洒脱）",
+    "honglei": "鸿雷板书简体（真实手写硬笔行书）",
+    "shoushu": "手书体（日常工科硬笔 · 1.5万字全）",
+    "qiuhong": "演示秋鸿楷（书卷气流畅硬笔）",
+    "longcang": "龙藏手写体（瘦长行楷风 · 洒脱）",
     "wenkai": "霞鹜文楷（楷体 · 规整兜底）",
 }
 

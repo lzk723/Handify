@@ -38,7 +38,7 @@ def main():
     parser.add_argument("-i", "--input", required=True, help="输入 Markdown (.md)、纯文本 (.txt)、Word (.docx) 或 PDF (.pdf) 文件路径")
     parser.add_argument("-o", "--output-dir", default="output", help="输出目录（默认 ./output）")
     parser.add_argument("--paper", choices=["blank", "lined", "grid"], default="blank", help="纸张类型：blank(纯白A4)/lined(横线)/grid(网格)")
-    parser.add_argument("--font", default="yozai", help="字体预设名 (yozai/longcang/wenkai) 或自定义 TTF 路径")
+    parser.add_argument("--font", default="yozai", help="字体预设名 (yozai/honglei/shoushu/qiuhong/longcang/wenkai) 或自定义 TTF 路径")
     parser.add_argument("--ink", default="black", help="墨水颜色预设 (black/charcoal/blue_black/dark_blue) 或 #RRGGBB")
     parser.add_argument("--style", choices=["scan", "camscanner", "photo", "none"], default="scan", help="画面质感：scan/camscanner/photo/none")
     parser.add_argument("--image-mode", choices=["sketch", "grayscale"], default="sketch", help="位图插图处理：sketch(自动转手绘黑笔线稿)/grayscale(灰度扫描嵌入)")
